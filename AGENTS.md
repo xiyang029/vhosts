@@ -54,3 +54,4 @@ flutter build apk --debug
 - 不要把 `addRoute()` 改成默认路由，除非同时实现完整 IP 转发。
 - 新增 DNS 包逻辑时补充 DNS 报文、A/AAAA、hosts 优先级和 IPv4/IPv6 UDP 回包校验；现有测试不能替代设备验证。
 - 不要回滚与当前任务无关的锁文件或平台生成文件变更。
+- 功能修复或改动提交前必须升级 `pubspec.yaml` 的 `version`（格式 `x.y.z+build`，如 `1.0.13+14`）；`.github/workflows/release.yml` 仅在推送的 `pubspec.yaml` 版本号变化时触发 Release 构建，并把 `version` 中的 `x.y.z` 作为 GitHub Release 标签。
