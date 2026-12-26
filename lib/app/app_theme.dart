@@ -326,17 +326,6 @@ ShadThemeData buildVhostsShadTheme() {
       foregroundColor: vhostsForeground,
       padding: badgePadding,
     ),
-    tooltipTheme: ShadTooltipTheme(
-      waitDuration: Duration.zero,
-      duration: const Duration(milliseconds: 100),
-      reverseDuration: const Duration(milliseconds: 100),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      decoration: const ShadDecoration(
-        color: vhostsForeground,
-        border: ShadBorder.none,
-        shadows: <BoxShadow>[],
-      ),
-    ),
     alertDialogTheme: dialogTheme,
     sheetTheme: const ShadSheetTheme(
       useSafeArea: false,

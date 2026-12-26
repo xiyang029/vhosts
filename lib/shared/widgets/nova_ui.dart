@@ -59,13 +59,13 @@ class NovaIconButton extends StatelessWidget {
   const NovaIconButton({
     super.key,
     required this.icon,
-    required this.tooltip,
+    required this.label,
     required this.onPressed,
     this.destructive = false,
   });
 
   final IconData icon;
-  final String tooltip;
+  final String label;
   final VoidCallback onPressed;
   final bool destructive;
 
@@ -75,15 +75,8 @@ class NovaIconButton extends StatelessWidget {
     final destructiveBackground = destructive
         ? vhostsDestructive.withValues(alpha: .1)
         : null;
-    return ShadTooltip(
-      builder: (context) => Text(
-        tooltip,
-        style: const TextStyle(
-          fontSize: 12,
-          height: 16 / 12,
-          color: vhostsBackground,
-        ),
-      ),
+    return Semantics(
+      label: label,
       child: ShadButton.ghost(
         width: 32,
         height: 32,

@@ -236,13 +236,13 @@ class _HostRuleCard extends StatelessWidget {
               children: [
                 NovaIconButton(
                   icon: LucideIcons.pencil,
-                  tooltip: '编辑',
+                  label: '编辑',
                   onPressed: onEdit,
                 ),
                 const SizedBox(width: 2),
                 NovaIconButton(
                   icon: LucideIcons.trash2,
-                  tooltip: '删除',
+                  label: '删除',
                   onPressed: onDelete,
                   destructive: true,
                 ),
