@@ -1,7 +1,25 @@
+enum HostRuleMatchType {
+  exact('exact', '精准'),
+  suffix('suffix', '后缀');
+
+  const HostRuleMatchType(this.value, this.label);
+
+  final String value;
+  final String label;
+
+  static HostRuleMatchType fromValue(String? value) {
+    return HostRuleMatchType.values.firstWhere(
+      (type) => type.value == value,
+      orElse: () => HostRuleMatchType.exact,
+    );
+  }
+}
+
 class HostRule {
   const HostRule({
     required this.id,
     required this.domain,
+    required this.matchType,
     required this.targetIp,
     required this.enabled,
     required this.note,
@@ -11,6 +29,7 @@ class HostRule {
 
   final String id;
   final String domain;
+  final HostRuleMatchType matchType;
   final String targetIp;
   final bool enabled;
   final String note;
@@ -18,9 +37,15 @@ class HostRule {
   final DateTime updatedAt;
 
   factory HostRule.fromJson(Map<dynamic, dynamic> json) {
+    final rawDomain = json['domain'] as String;
+    final legacyWildcard = rawDomain.startsWith('*.');
     return HostRule(
       id: json['id'] as String,
-      domain: json['domain'] as String,
+      domain: legacyWildcard ? rawDomain.substring(2) : rawDomain,
+      matchType: HostRuleMatchType.fromValue(
+        json['matchType'] as String? ??
+            (legacyWildcard ? HostRuleMatchType.suffix.value : null),
+      ),
       targetIp: json['targetIp'] as String,
       enabled: json['enabled'] as bool,
       note: json['note'] as String,
@@ -33,6 +58,7 @@ class HostRule {
     return HostRule(
       id: id,
       domain: domain,
+      matchType: matchType,
       targetIp: targetIp,
       enabled: enabled ?? this.enabled,
       note: note,
@@ -45,6 +71,7 @@ class HostRule {
     return <String, dynamic>{
       'id': id,
       'domain': domain,
+      'matchType': matchType.value,
       'targetIp': targetIp,
       'enabled': enabled,
       'note': note,

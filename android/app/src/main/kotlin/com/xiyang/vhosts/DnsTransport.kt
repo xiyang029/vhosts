@@ -52,16 +52,28 @@ data class DnsProfileConfig(
     }
 }
 
+enum class HostMatchType(val value: String) {
+    EXACT("exact"),
+    SUFFIX("suffix");
+
+    companion object {
+        fun fromValue(value: String?): HostMatchType =
+            entries.firstOrNull { it.value == value } ?: EXACT
+    }
+}
+
 data class HostRuleConfig(
     val domain: String,
     val targetIp: String,
     val enabled: Boolean,
+    val matchType: HostMatchType = HostMatchType.EXACT,
 ) {
     companion object {
         fun fromJson(json: JSONObject): HostRuleConfig = HostRuleConfig(
             domain = json.getString("domain"),
             targetIp = json.getString("targetIp"),
             enabled = json.getBoolean("enabled"),
+            matchType = HostMatchType.fromValue(json.optString("matchType")),
         )
     }
 }
@@ -103,15 +115,11 @@ class DnsTransport(
 
         for (rule in hostRules) {
             if (!rule.enabled) continue
-            val normalizedDomain = rule.domain.trim()
-            if (normalizedDomain.isEmpty()) continue
-            val wildcard = normalizedDomain.startsWith("*.")
-            val domain = normalizedDomain.removePrefix("*.").trimEnd('.').lowercase()
+            val domain = rule.domain.trim().trimEnd('.').lowercase()
             if (domain.isEmpty()) continue
-            val matches = if (wildcard) {
-                parsed.name == domain || parsed.name.endsWith(".$domain")
-            } else {
-                parsed.name == domain
+            val matches = when (rule.matchType) {
+                HostMatchType.EXACT -> parsed.name == domain
+                HostMatchType.SUFFIX -> parsed.name == domain || parsed.name.endsWith(".$domain")
             }
             if (!matches) continue
             DnsPacket.hostResponse(query, parsed, rule.targetIp)?.let { return it }

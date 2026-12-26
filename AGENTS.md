@@ -35,7 +35,8 @@ flutter build apk --debug
 
 ## hosts 规则
 
-- 没有单独的匹配类型字段：`example.com` 只匹配完整域名；`*.example.com` 同时匹配根域 `example.com` 和所有子域。
+- 每条规则用 `matchType` 表示匹配方式：`exact`（精准）只匹配填写的完整域名；`suffix`（后缀）匹配该域名和所有子域名，例如 `example.com` 匹配 `example.com`、`a.example.com`。
+- 域名统一填写 `example.com`，不使用 `*.` 前缀；读取旧数据里的 `*.example.com` 时会迁移为 `suffix` + `example.com`。
 - 目标地址必须是数字 IPv4 或 IPv6；A 查询只接受 IPv4 目标，AAAA 查询只接受 IPv6 目标，不匹配时继续访问上游。
 - 按列表顺序使用第一条命中的启用规则。
 
@@ -48,7 +49,7 @@ flutter build apk --debug
 
 ## 修改注意
 
-- Dart/Kotlin 的 JSON 字段名必须同步：`domain`、`targetIp`、`secondaryServer`、`timeoutMs`、`retryCount`。
+- Dart/Kotlin 的 JSON 字段名必须同步：`domain`、`matchType`、`targetIp`、`secondaryServer`、`timeoutMs`、`retryCount`。
 - Plain UDP 上游 socket 必须调用 `VpnService.protect()` 防止回环；主机名形式的上游服务器通过底层非 VPN 网络解析，不得回落到 VPN 自身。
 - 不要把 `addRoute()` 改成默认路由，除非同时实现完整 IP 转发。
 - 新增 DNS 包逻辑时补充 DNS 报文、A/AAAA、hosts 优先级和 IPv4/IPv6 UDP 回包校验；现有测试不能替代设备验证。

@@ -45,15 +45,33 @@ class DnsTransportTest {
     }
 
     @Test
-    fun hostsWildcardMatchesRootAndSubdomains() {
+    fun hostsSuffixMatchesRootAndSubdomains() {
         val transport = transport(
-            HostRuleConfig("*.example.com", "5.6.7.8", enabled = true),
+            HostRuleConfig("example.com", "5.6.7.8", enabled = true, matchType = HostMatchType.SUFFIX),
         )
         val expected = InetAddress.getByName("5.6.7.8").address
 
         assertAnswer(transport, DnsPacket.query("example.com", DnsPacket.TYPE_A, 1), expected)
         assertAnswer(transport, DnsPacket.query("a.example.com", DnsPacket.TYPE_A, 2), expected)
         assertAnswer(transport, DnsPacket.query("a.b.example.com", DnsPacket.TYPE_A, 3), expected)
+    }
+
+    @Test
+    fun hostsExactOnlyMatchesExactDomain() {
+        val transport = transport(
+            HostRuleConfig("example.com", "5.6.7.8", enabled = true),
+        )
+
+        assertAnswer(
+            transport,
+            DnsPacket.query("example.com", DnsPacket.TYPE_A, 1),
+            InetAddress.getByName("5.6.7.8").address,
+        )
+        // 子域名不命中精准规则，会继续请求不可达的上游（127.0.0.1:1），因此解析失败。
+        val subdomain = runCatching {
+            transport.resolve(DnsPacket.query("a.example.com", DnsPacket.TYPE_A, 2))
+        }
+        assertTrue(subdomain.isFailure)
     }
 
     @Test
@@ -79,7 +97,7 @@ class DnsTransportTest {
     fun hostsDisabledRuleIsIgnored() {
         val transport = transport(
             HostRuleConfig("example.com", "1.2.3.4", enabled = false),
-            HostRuleConfig("*.example.com", "2001:db8::1", enabled = true),
+            HostRuleConfig("example.com", "2001:db8::1", enabled = true, matchType = HostMatchType.SUFFIX),
         )
 
         assertAnswer(

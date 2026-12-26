@@ -183,15 +183,23 @@ class _HostRuleCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      rule.domain,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.p.copyWith(
-                        fontSize: 16,
-                        height: 24 / 16,
-                        fontWeight: FontWeight.w500,
-                      ),
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            rule.domain,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.p.copyWith(
+                              fontSize: 16,
+                              height: 24 / 16,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        _MatchTypeBadge(matchType: rule.matchType),
+                      ],
                     ),
                     const SizedBox(height: 6),
                     Text(
@@ -247,6 +255,33 @@ class _HostRuleCard extends StatelessWidget {
   }
 }
 
+class _MatchTypeBadge extends StatelessWidget {
+  const _MatchTypeBadge({required this.matchType});
+
+  final HostRuleMatchType matchType;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = ShadTheme.of(context);
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.muted,
+        borderRadius: vhostsRadiusSm,
+      ),
+      child: Text(
+        matchType.label,
+        style: theme.textTheme.small.copyWith(
+          fontSize: 12,
+          height: 16 / 12,
+          color: theme.colorScheme.mutedForeground,
+        ),
+      ),
+    );
+  }
+}
+
 class _RuleEditorSheet extends StatefulWidget {
   const _RuleEditorSheet({this.existing});
 
@@ -261,6 +296,7 @@ class _RuleEditorSheetState extends State<_RuleEditorSheet> {
   late final TextEditingController _ipController;
   late final TextEditingController _noteController;
   late bool _enabled;
+  late HostRuleMatchType _matchType;
   String? _domainError;
   String? _ipError;
   String? _noteError;
@@ -276,6 +312,7 @@ class _RuleEditorSheetState extends State<_RuleEditorSheet> {
     );
     _noteController = TextEditingController(text: widget.existing?.note ?? '');
     _enabled = widget.existing?.enabled ?? true;
+    _matchType = widget.existing?.matchType ?? HostRuleMatchType.exact;
   }
 
   @override
@@ -304,18 +341,41 @@ class _RuleEditorSheetState extends State<_RuleEditorSheet> {
         children: [
           LabeledField(
             label: '域名',
-            description:
-                '以 *. 开头表示同时匹配该域名和所有子域名，例如 *.example.com 匹配 example.com 和 a.example.com',
+            description: '填写完整域名，例如 example.com',
             errorText: _domainError,
             child: ShadInput(
               controller: _domainController,
-              placeholder: const Text('example.com 或 *.example.com'),
+              placeholder: const Text('example.com'),
               decoration: novaErrorDecoration(_domainError != null),
               onChanged: (_) {
                 if (_domainError != null) {
                   setState(() => _domainError = null);
                 }
               },
+            ),
+          ),
+          const SizedBox(height: 16),
+          LabeledField(
+            label: '匹配方式',
+            description: switch (_matchType) {
+              HostRuleMatchType.exact => '只匹配填写的完整域名',
+              HostRuleMatchType.suffix => '同时匹配该域名和所有子域名',
+            },
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: ShadTabs<HostRuleMatchType>(
+                tabBarConstraints: const BoxConstraints.tightFor(height: 32),
+                value: _matchType,
+                onChanged: (value) => setState(() => _matchType = value),
+                tabs: [
+                  for (final type in HostRuleMatchType.values)
+                    ShadTab(
+                      value: type,
+                      height: 32,
+                      child: Text(type.label),
+                    ),
+                ],
+              ),
             ),
           ),
           const SizedBox(height: 16),
@@ -366,8 +426,8 @@ class _RuleEditorSheetState extends State<_RuleEditorSheet> {
 
     final domainError = domain.isEmpty
         ? '请输入域名'
-        : !_isValidHostPattern(domain)
-        ? '通配域名需要以 *. 开头，例如 *.example.com'
+        : !_isValidDomain(domain)
+        ? '请输入有效的域名，例如 example.com'
         : null;
     final ipError = ip.isEmpty
         ? '请输入目标 IP'
@@ -390,6 +450,7 @@ class _RuleEditorSheetState extends State<_RuleEditorSheet> {
       HostRule(
         id: widget.existing?.id ?? 'hr_${now.millisecondsSinceEpoch}',
         domain: domain,
+        matchType: _matchType,
         targetIp: ip,
         enabled: _enabled,
         note: note,
@@ -400,17 +461,20 @@ class _RuleEditorSheetState extends State<_RuleEditorSheet> {
   }
 }
 
-bool _isValidHostPattern(String domain) {
-  final value = domain.trim();
-  if (value.isEmpty) {
+bool _isValidDomain(String domain) {
+  if (domain.contains('*')) {
     return false;
   }
-  if (!value.contains('*')) {
-    return true;
-  }
-  if (!value.startsWith('*.')) {
+  final host = domain.endsWith('.')
+      ? domain.substring(0, domain.length - 1)
+      : domain;
+  if (host.isEmpty || host.length > 253) {
     return false;
   }
-  final base = value.substring(2);
-  return base.isNotEmpty && !base.contains('*');
+  return host.split('.').every(
+    (label) =>
+        label.isNotEmpty &&
+        label.length <= 63 &&
+        !label.contains(RegExp(r'\s')),
+  );
 }

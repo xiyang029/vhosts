@@ -20,10 +20,23 @@ void main() {
     });
   });
 
-  test('HostRule ignores legacy matchType and drops it from JSON', () {
-    final rule = HostRule.fromJson(<String, dynamic>{
+  test('HostRule serializes exact and suffix match types', () {
+    final exact = HostRule.fromJson(<String, dynamic>{
       'id': 'hr_1',
-      'domain': '*.example.com',
+      'domain': 'example.com',
+      'matchType': 'exact',
+      'targetIp': '1.2.3.4',
+      'enabled': true,
+      'note': '',
+      'createdAt': '2026-01-01T00:00:00.000',
+      'updatedAt': '2026-01-01T00:00:00.000',
+    });
+    expect(exact.matchType, HostRuleMatchType.exact);
+    expect(exact.toJson()['matchType'], 'exact');
+
+    final suffix = HostRule.fromJson(<String, dynamic>{
+      'id': 'hr_2',
+      'domain': 'example.com',
       'matchType': 'suffix',
       'targetIp': '1.2.3.4',
       'enabled': true,
@@ -31,12 +44,23 @@ void main() {
       'createdAt': '2026-01-01T00:00:00.000',
       'updatedAt': '2026-01-01T00:00:00.000',
     });
+    expect(suffix.matchType, HostRuleMatchType.suffix);
+    expect(suffix.toJson()['matchType'], 'suffix');
+  });
 
-    final json = rule.toJson();
+  test('HostRule migrates legacy *.domain rules to suffix', () {
+    final rule = HostRule.fromJson(<String, dynamic>{
+      'id': 'hr_1',
+      'domain': '*.example.com',
+      'targetIp': '1.2.3.4',
+      'enabled': true,
+      'note': '',
+      'createdAt': '2026-01-01T00:00:00.000',
+      'updatedAt': '2026-01-01T00:00:00.000',
+    });
 
-    expect(rule.domain, '*.example.com');
-    expect(json.containsKey('matchType'), isFalse);
-    expect(json['domain'], '*.example.com');
+    expect(rule.domain, 'example.com');
+    expect(rule.matchType, HostRuleMatchType.suffix);
   });
 
   test(
