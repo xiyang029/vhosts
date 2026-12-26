@@ -7,32 +7,42 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.net.VpnService
 import android.os.Build
+import android.os.ParcelFileDescriptor
 import android.util.Log
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
 import java.net.InetAddress
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import org.json.JSONArray
 import org.json.JSONObject
 
 class DnsVpnService : VpnService() {
-    private var vpnInterface: android.os.ParcelFileDescriptor? = null
-    private var worker: Thread? = null
-    private var stopping = false
+    private val lock = Any()
+    private var generation = 0L
+    private var activeFd: ParcelFileDescriptor? = null
+    private var activeWorker: Thread? = null
+    private var activeExecutor: ThreadPoolExecutor? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            stopVpn()
-            return START_NOT_STICKY
+        when (intent?.action) {
+            ACTION_STOP -> stopVpn()
+            ACTION_START -> {
+                stopTunnelOnly()
+                startForeground(NOTIFICATION_ID, createNotification())
+                broadcast(STATUS_STARTING)
+                startTunnel(intent)
+            }
+            else -> {
+                stopSelf()
+                return START_NOT_STICKY
+            }
         }
-        if (intent?.action == ACTION_START) {
-            stopTunnelOnly()
-            startForeground(NOTIFICATION_ID, createNotification())
-            broadcast(STATUS_STARTING)
-            startTunnel(intent)
-        }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     private fun startTunnel(intent: Intent) {
@@ -56,19 +66,23 @@ class DnsVpnService : VpnService() {
             emptyList()
         }
 
-        stopping = false
-        worker = Thread {
+        val myGeneration = synchronized(lock) {
+            generation += 1
+            generation
+        }
+        val thread = Thread({
+            var fd: ParcelFileDescriptor? = null
+            val executor = createResolverExecutor()
             try {
-                val network = getSystemService(android.net.ConnectivityManager::class.java).activeNetwork
                 val transport = DnsTransport(
                     profile = profile,
                     hostRules = rules,
-                    network = network,
+                    networkProvider = { underlyingNetwork() },
                     protect = { protect(it) },
                 )
-                vpnInterface = Builder()
+                val established = Builder()
                     .setSession("vhosts DNS")
-                    .setMtu(1500)
+                    .setMtu(TUN_MTU)
                     .addAddress(VPN_ADDRESS, 32)
                     .addAddress(VPN_IPV6_ADDRESS, 128)
                     .addDnsServer(DNS_ADDRESS)
@@ -76,118 +90,124 @@ class DnsVpnService : VpnService() {
                     .addRoute(DNS_ADDRESS, 32)
                     .addRoute(DNS_IPV6_ADDRESS, 128)
                     .establish()
-                if (vpnInterface == null) throw IllegalStateException("无法建立 VPN 接口")
+                    ?: throw IllegalStateException("无法建立 VPN 接口")
+                fd = established
+                synchronized(lock) {
+                    if (generation != myGeneration) return@Thread
+                    activeFd = established
+                    activeExecutor = executor
+                }
                 broadcast(STATUS_STARTED)
-                tunnelLoop(transport)
+                tunnelLoop(established, transport, executor, myGeneration)
             } catch (error: Exception) {
-                if (!stopping) {
+                if (isCurrent(myGeneration)) {
                     Log.e(TAG, "DNS VPN stopped unexpectedly", error)
                     broadcast(STATUS_ERROR)
                 }
             } finally {
-                closeInterface()
-                if (!stopping) broadcast(STATUS_STOPPED)
+                executor.shutdownNow()
+                closeQuietly(fd)
+                val wasCurrent = synchronized(lock) {
+                    if (generation == myGeneration) {
+                        activeFd = null
+                        activeExecutor = null
+                        activeWorker = null
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (wasCurrent) broadcast(STATUS_STOPPED)
             }
-        }.also { it.start() }
+        }, "vhosts-dns-worker")
+
+        synchronized(lock) {
+            if (generation == myGeneration) {
+                activeWorker = thread
+                thread.start()
+            }
+        }
     }
 
-    private fun tunnelLoop(transport: DnsTransport) {
-        val descriptor = vpnInterface ?: return
-        FileInputStream(descriptor.fileDescriptor).use { input ->
-            FileOutputStream(descriptor.fileDescriptor).use { output ->
-                val packet = ByteArray(32767)
-                while (!stopping) {
-                    val length = input.read(packet)
-                    if (length > 0) {
-                        val response = handlePacket(packet, length, transport)
-                        if (response != null) output.write(response)
+    private fun createResolverExecutor(): ThreadPoolExecutor {
+        return ThreadPoolExecutor(
+            RESOLVER_THREADS,
+            RESOLVER_THREADS,
+            0L,
+            TimeUnit.MILLISECONDS,
+            ArrayBlockingQueue(RESOLVER_QUEUE_CAPACITY),
+            { runnable -> Thread(runnable, "vhosts-dns-resolve").apply { isDaemon = true } },
+            ThreadPoolExecutor.DiscardPolicy(),
+        )
+    }
+
+    private fun tunnelLoop(
+        fd: ParcelFileDescriptor,
+        transport: DnsTransport,
+        executor: ThreadPoolExecutor,
+        workerGeneration: Long,
+    ) {
+        FileInputStream(fd.fileDescriptor).use { input ->
+            FileOutputStream(fd.fileDescriptor).use { output ->
+                val packet = ByteArray(MAX_PACKET_SIZE)
+                while (isCurrent(workerGeneration) && !Thread.currentThread().isInterrupted) {
+                    val length = try {
+                        input.read(packet)
+                    } catch (error: IOException) {
+                        if (isCurrent(workerGeneration)) Log.w(TAG, "TUN read failed", error)
+                        break
+                    }
+                    if (length <= 0) continue
+                    val request = IpPacketParser.parseDnsRequest(packet, length) ?: continue
+                    val expectedDestination = if (request.isIpv6) DNS_IPV6_ADDRESS_BYTES else DNS_ADDRESS_BYTES
+                    if (!request.destination.contentEquals(expectedDestination)) continue
+                    // 线程池采用 DiscardPolicy，队列满时 execute() 会静默丢弃，不会阻塞 TUN 读取线程。
+                    executor.execute {
+                        handleRequest(request, transport, output, workerGeneration)
                     }
                 }
             }
         }
     }
 
-    private fun handlePacket(packet: ByteArray, length: Int, transport: DnsTransport): ByteArray? {
-        if (length < 1) return null
-        return when (packet[0].toInt() ushr 4) {
-            4 -> handleIpv4Packet(packet, length, transport)
-            6 -> handleIpv6Packet(packet, length, transport)
-            else -> null
-        }
-    }
-
-    private fun handleIpv4Packet(packet: ByteArray, length: Int, transport: DnsTransport): ByteArray? {
-        if (length < 28 || packet[9].toInt() and 0xff != 17) return null
-        val ihl = (packet[0].toInt() and 0x0f) * 4
-        if (length < ihl + 8) return null
-        val destination = packet.copyOfRange(16, 20)
-        if (!destination.contentEquals(InetAddress.getByName(DNS_ADDRESS).address)) return null
-        val source = packet.copyOfRange(12, 16)
-        val sourcePort = u16At(packet, ihl)
-        val destinationPort = u16At(packet, ihl + 2)
-        if (destinationPort != 53) return null
-        val dnsQuery = udpPayload(packet, ihl, length) ?: return null
-        val dnsResponse = try {
-            transport.resolve(dnsQuery)
+    private fun handleRequest(
+        request: IpPacketParser.DnsRequest,
+        transport: DnsTransport,
+        output: FileOutputStream,
+        workerGeneration: Long,
+    ) {
+        if (!isCurrent(workerGeneration)) return
+        val response = try {
+            transport.resolve(request.query)
         } catch (error: Exception) {
             Log.w(TAG, "DNS upstream request failed", error)
-            DnsPacket.servfail(dnsQuery)
+            DnsPacket.servfail(request.query)
         }
-        return buildUdpResponse(
-            source = destination,
-            destination = source,
-            sourcePort = 53,
-            destinationPort = sourcePort,
-            payload = dnsResponse,
-        )
-    }
-
-    private fun udpPayload(packet: ByteArray, udpOffset: Int, packetLength: Int): ByteArray? {
-        val udpLength = u16At(packet, udpOffset + 4)
-        if (udpLength < 8 || udpOffset + udpLength > packetLength) return null
-        return packet.copyOfRange(udpOffset + 8, udpOffset + udpLength)
-    }
-
-    /** 跳过 IPv6 扩展头链，返回 UDP 头偏移；链太长或含分片包（UDP 头不在此包内）时返回 null。 */
-    private fun ipv6UdpOffset(packet: ByteArray, length: Int): Int? {
-        var nextHeader = packet[6].toInt() and 0xff
-        var offset = 40
-        repeat(6) {
-            if (nextHeader == 17) return offset
-            if (nextHeader !in IPV6_EXTENSION_HEADERS || offset + 8 > length) return null
-            offset += when (nextHeader) {
-                44 -> 8
-                51 -> ((packet[offset + 1].toInt() and 0xff) * 4) + 8
-                else -> ((packet[offset + 1].toInt() and 0xff) * 8) + 8
-            }
-            nextHeader = packet[offset - 1].toInt() and 0xff
+        if (response.isEmpty() || !isCurrent(workerGeneration)) return
+        val payloadLimit = DnsPacket.udpResponseLimit(request.query, request.isIpv6)
+        val payload = DnsPacket.truncateForUdp(response, request.query, payloadLimit)
+        val packet = if (request.isIpv6) {
+            buildIpv6UdpResponse(
+                source = request.destination,
+                destination = request.source,
+                sourcePort = DNS_PORT,
+                destinationPort = request.sourcePort,
+                payload = payload,
+            )
+        } else {
+            buildUdpResponse(
+                source = request.destination,
+                destination = request.source,
+                sourcePort = DNS_PORT,
+                destinationPort = request.sourcePort,
+                payload = payload,
+            )
         }
-        return null
-    }
-
-    private fun handleIpv6Packet(packet: ByteArray, length: Int, transport: DnsTransport): ByteArray? {
-        if (length < 48) return null
-        val udpOffset = ipv6UdpOffset(packet, length) ?: return null
-        val destination = packet.copyOfRange(24, 40)
-        if (!destination.contentEquals(InetAddress.getByName(DNS_IPV6_ADDRESS).address)) return null
-        val source = packet.copyOfRange(8, 24)
-        val sourcePort = u16At(packet, udpOffset)
-        val destinationPort = u16At(packet, udpOffset + 2)
-        if (destinationPort != 53) return null
-        val dnsQuery = udpPayload(packet, udpOffset, length) ?: return null
-        val dnsResponse = try {
-            transport.resolve(dnsQuery)
-        } catch (error: Exception) {
-            Log.w(TAG, "IPv6 DNS upstream request failed", error)
-            DnsPacket.servfail(dnsQuery)
+        try {
+            synchronized(output) { output.write(packet) }
+        } catch (error: IOException) {
+            if (isCurrent(workerGeneration)) Log.w(TAG, "TUN write failed", error)
         }
-        return buildIpv6UdpResponse(
-            source = destination,
-            destination = source,
-            sourcePort = 53,
-            destinationPort = sourcePort,
-            payload = dnsResponse,
-        )
     }
 
     private fun buildUdpResponse(
@@ -226,7 +246,11 @@ class DnsVpnService : VpnService() {
         sum += 17
         sum += udpLength
         for (index in udpOffset until udpOffset + udpLength step 2) {
-            sum += if (index + 1 < packet.size) u16At(packet, index) else (packet[index].toInt() and 0xff) shl 8
+            sum += if (index + 1 < packet.size) {
+                u16At(packet, index).toLong()
+            } else {
+                ((packet[index].toInt() and 0xff) shl 8).toLong()
+            }
         }
         return foldChecksum(sum)
     }
@@ -263,8 +287,10 @@ class DnsVpnService : VpnService() {
         sum += (udpLength and 0xffff).toLong()
         sum += 17
         for (index in 40 until 40 + udpLength step 2) {
-            sum += if (index + 1 < packet.size) u16At(packet, index) else {
-                (packet[index].toInt() and 0xff) shl 8
+            sum += if (index + 1 < packet.size) {
+                u16At(packet, index).toLong()
+            } else {
+                ((packet[index].toInt() and 0xff) shl 8).toLong()
             }
         }
         return foldChecksum(sum)
@@ -290,8 +316,10 @@ class DnsVpnService : VpnService() {
         data[offset + 1] = value.toByte()
     }
 
+    private fun isCurrent(targetGeneration: Long): Boolean =
+        synchronized(lock) { generation == targetGeneration }
+
     private fun stopVpn() {
-        stopping = true
         broadcast(STATUS_STOPPING)
         stopTunnelOnly()
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -300,22 +328,28 @@ class DnsVpnService : VpnService() {
     }
 
     private fun stopTunnelOnly() {
-        stopping = true
-        try {
-            vpnInterface?.close()
-        } catch (_: Exception) {
+        val fd: ParcelFileDescriptor?
+        val executor: ThreadPoolExecutor?
+        val worker: Thread?
+        synchronized(lock) {
+            generation += 1
+            fd = activeFd
+            activeFd = null
+            executor = activeExecutor
+            activeExecutor = null
+            worker = activeWorker
+            activeWorker = null
         }
-        vpnInterface = null
+        closeQuietly(fd)
+        executor?.shutdownNow()
         worker?.interrupt()
-        worker = null
     }
 
-    private fun closeInterface() {
+    private fun closeQuietly(fd: ParcelFileDescriptor?) {
         try {
-            vpnInterface?.close()
+            fd?.close()
         } catch (_: Exception) {
         }
-        vpnInterface = null
     }
 
     private fun createNotification(): Notification {
@@ -364,12 +398,124 @@ class DnsVpnService : VpnService() {
         const val STATUS_ERROR = "error"
         private const val TAG = "DnsVpnService"
         private const val NOTIFICATION_ID = 1001
+        private const val TUN_MTU = 1500
+        private const val DNS_PORT = 53
+        private const val MAX_PACKET_SIZE = 32767
+        private const val RESOLVER_THREADS = 4
+        private const val RESOLVER_QUEUE_CAPACITY = 128
         private const val VPN_ADDRESS = "10.0.0.2"
         private const val DNS_ADDRESS = "10.0.0.1"
         private const val VPN_IPV6_ADDRESS = "fd00:7654:6e73::2"
         private const val DNS_IPV6_ADDRESS = "fd00:7654:6e73::1"
-
-        /** Hop-by-Hop、Routing、Fragment、AH、Destination Options。 */
-        private val IPV6_EXTENSION_HEADERS = setOf(0, 43, 44, 51, 60)
+        private val DNS_ADDRESS_BYTES: ByteArray by lazy { InetAddress.getByName(DNS_ADDRESS).address }
+        private val DNS_IPV6_ADDRESS_BYTES: ByteArray by lazy { InetAddress.getByName(DNS_IPV6_ADDRESS).address }
     }
+}
+
+internal object IpPacketParser {
+    private const val UDP_HEADER = 17
+    private const val IPV4_MIN_HEADER = 20
+    private const val IPV6_HEADER = 40
+    private const val UDP_HEADER_LENGTH = 8
+    private const val FRAGMENT_HEADER = 44
+    private const val AH_HEADER = 51
+    private const val MAX_EXTENSION_HEADERS = 8
+    private val IPV6_EXTENSION_HEADERS = setOf(0, 43, FRAGMENT_HEADER, AH_HEADER, 60)
+
+    data class DnsRequest(
+        val isIpv6: Boolean,
+        val source: ByteArray,
+        val destination: ByteArray,
+        val sourcePort: Int,
+        val destinationPort: Int,
+        val query: ByteArray,
+    )
+
+    fun parseDnsRequest(packet: ByteArray, length: Int): DnsRequest? {
+        if (length < 1 || length > packet.size) return null
+        return when (packet[0].toInt() ushr 4) {
+            4 -> parseIpv4(packet, length)
+            6 -> parseIpv6(packet, length)
+            else -> null
+        }
+    }
+
+    private fun parseIpv4(packet: ByteArray, length: Int): DnsRequest? {
+        if (length < IPV4_MIN_HEADER + UDP_HEADER_LENGTH) return null
+        if ((packet[0].toInt() ushr 4) != 4) return null
+        val ihl = (packet[0].toInt() and 0x0f) * 4
+        if (ihl < IPV4_MIN_HEADER || length < ihl + UDP_HEADER_LENGTH) return null
+        if (packet[9].toInt() and 0xff != UDP_HEADER) return null
+        val totalLength = u16(packet, 2)
+        if (totalLength < ihl + UDP_HEADER_LENGTH || totalLength > length) return null
+        // 非首片 IPv4 分片不包含 UDP 头。
+        if ((u16(packet, 6) and 0x1fff) != 0) return null
+        val udpOffset = ihl
+        val destinationPort = u16(packet, udpOffset + 2)
+        if (destinationPort != 53) return null
+        val udpLength = u16(packet, udpOffset + 4)
+        if (udpLength < UDP_HEADER_LENGTH || udpOffset + udpLength > totalLength) return null
+        return DnsRequest(
+            isIpv6 = false,
+            source = packet.copyOfRange(12, 16),
+            destination = packet.copyOfRange(16, 20),
+            sourcePort = u16(packet, udpOffset),
+            destinationPort = destinationPort,
+            query = packet.copyOfRange(udpOffset + UDP_HEADER_LENGTH, udpOffset + udpLength),
+        )
+    }
+
+    private fun parseIpv6(packet: ByteArray, length: Int): DnsRequest? {
+        if (length < IPV6_HEADER + UDP_HEADER_LENGTH) return null
+        if ((packet[0].toInt() ushr 4) != 6) return null
+        val payloadLength = u16(packet, 4)
+        if (payloadLength == 0) return null
+        val packetLength = IPV6_HEADER + payloadLength
+        if (packetLength > length) return null
+        val udpOffset = ipv6UdpOffset(packet, packetLength) ?: return null
+        val destinationPort = u16(packet, udpOffset + 2)
+        if (destinationPort != 53) return null
+        val udpLength = u16(packet, udpOffset + 4)
+        if (udpLength < UDP_HEADER_LENGTH || udpOffset + udpLength > packetLength) return null
+        return DnsRequest(
+            isIpv6 = true,
+            source = packet.copyOfRange(8, 24),
+            destination = packet.copyOfRange(24, 40),
+            sourcePort = u16(packet, udpOffset),
+            destinationPort = destinationPort,
+            query = packet.copyOfRange(udpOffset + UDP_HEADER_LENGTH, udpOffset + udpLength),
+        )
+    }
+
+    /** 跳过 IPv6 扩展头链返回 UDP 头偏移；链过长、非首片或畸形包返回 null。 */
+    private fun ipv6UdpOffset(packet: ByteArray, length: Int): Int? {
+        if (length < IPV6_HEADER || length > packet.size) return null
+        var nextHeader = packet[6].toInt() and 0xff
+        var offset = IPV6_HEADER
+        repeat(MAX_EXTENSION_HEADERS) {
+            if (nextHeader == UDP_HEADER) {
+                return if (offset + UDP_HEADER_LENGTH <= length) offset else null
+            }
+            if (nextHeader !in IPV6_EXTENSION_HEADERS || offset + 8 > length) return null
+            val headerStart = offset
+            val headerLength = when (nextHeader) {
+                FRAGMENT_HEADER -> {
+                    val fragmentField = u16(packet, headerStart + 2)
+                    // 非首片（分片偏移非 0）不包含 UDP 头。
+                    if ((fragmentField and 0xfff8) != 0) return null
+                    8
+                }
+                AH_HEADER -> ((packet[headerStart + 1].toInt() and 0xff) * 4) + 8
+                else -> ((packet[headerStart + 1].toInt() and 0xff) * 8) + 8
+            }
+            if (headerStart + headerLength > length) return null
+            // 下一个头类型位于扩展头的第一个字节。
+            nextHeader = packet[headerStart].toInt() and 0xff
+            offset = headerStart + headerLength
+        }
+        return null
+    }
+
+    private fun u16(data: ByteArray, offset: Int): Int =
+        ((data[offset].toInt() and 0xff) shl 8) or (data[offset + 1].toInt() and 0xff)
 }

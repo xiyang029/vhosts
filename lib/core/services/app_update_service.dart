@@ -1,16 +1,18 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:device_info_plus/device_info_plus.dart';
+import 'package:flutter/widgets.dart';
 import 'package:open_filex/open_filex.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
-import '../platform/app_info_platform_service.dart';
-import '../platform/app_installer_platform_service.dart';
 import '../../app/app_theme.dart';
 
-class AppReleaseInfo {
-  const AppReleaseInfo({
+class _AppReleaseInfo {
+  const _AppReleaseInfo({
     required this.version,
     required this.apkUrl,
     required this.fileName,
@@ -22,21 +24,26 @@ class AppReleaseInfo {
 }
 
 class AppUpdateService {
-  AppUpdateService({HttpClient? httpClient})
-    : _httpClient = httpClient ?? HttpClient();
+  AppUpdateService._();
 
-  final HttpClient _httpClient;
+  static final AppUpdateService instance = AppUpdateService._();
 
-  static final Uri _latestReleaseUri = Uri.parse(
-    'https://api.github.com/repos/xiyang029/vhosts/releases/latest',
-  );
-  static const String _androidAbi = 'arm64-v8a';
-  static const String _releaseApkName = 'app-arm64-v8a-release.apk';
-  static Future<void>? _activeCheck;
+  HttpClient? _httpClient;
+  Future<void>? _activeCheck;
+  String? _pendingInstallPath;
+
+  HttpClient get _client => _httpClient ??= HttpClient();
+
+  void dispose() {
+    _httpClient?.close(force: true);
+    _httpClient = null;
+    _activeCheck = null;
+    _pendingInstallPath = null;
+  }
 
   Future<void> checkForUpdates(
     BuildContext context, {
-    bool showUpToDateToast = true,
+    void Function(int received, int? total)? onDownloadProgress,
   }) {
     final active = _activeCheck;
     if (active != null) {
@@ -46,7 +53,7 @@ class AppUpdateService {
     final future =
         _checkForUpdates(
           context,
-          showUpToDateToast: showUpToDateToast,
+          onDownloadProgress: onDownloadProgress,
         ).whenComplete(() {
           _activeCheck = null;
         });
@@ -54,25 +61,41 @@ class AppUpdateService {
     return future;
   }
 
+  /// 用户从“安装未知应用”权限页返回后，自动继续安装之前下载好的 APK。
+  Future<void> resumePendingInstall(BuildContext context) async {
+    final apkPath = _pendingInstallPath;
+    if (apkPath == null || !context.mounted) {
+      return;
+    }
+    if (!await Permission.requestInstallPackages.isGranted) {
+      return;
+    }
+    _pendingInstallPath = null;
+    try {
+      await _launchInstaller(apkPath);
+    } catch (error) {
+      if (context.mounted) {
+        showVhostsToast(context, '安装失败：$error');
+      }
+    }
+  }
+
   Future<void> _checkForUpdates(
     BuildContext context, {
-    required bool showUpToDateToast,
+    void Function(int received, int? total)? onDownloadProgress,
   }) async {
     if (!Platform.isAndroid) {
       return;
     }
 
     try {
-      final currentVersion = await AppInfoPlatformService.getVersion();
-      final release = await fetchLatestRelease();
-      if (!context.mounted) {
-        return;
+      final currentVersion = (await PackageInfo.fromPlatform()).version.trim();
+      if (currentVersion.isEmpty) {
+        throw StateError('无法读取应用版本');
       }
-
-      if (!_isVersionNewer(release.version, currentVersion)) {
-        if (showUpToDateToast) {
-          showVhostsToast(context, '当前已是最新版本 $currentVersion');
-        }
+      final release = await _fetchLatestRelease();
+      if (!context.mounted ||
+          !_isVersionNewer(release.version, currentVersion)) {
         return;
       }
 
@@ -103,7 +126,10 @@ class AppUpdateService {
       }
 
       showVhostsToast(context, '开始后台下载更新，完成后将自动安装');
-      final file = await downloadReleaseApk(release);
+      final file = await _downloadReleaseApk(
+        release,
+        onDownloadProgress: onDownloadProgress,
+      );
       if (!context.mounted) {
         return;
       }
@@ -117,36 +143,34 @@ class AppUpdateService {
     }
   }
 
-  Future<AppReleaseInfo> fetchLatestRelease() async {
+  Future<_AppReleaseInfo> _fetchLatestRelease() async {
     if (!Platform.isAndroid) {
       throw UnsupportedError('Android only');
     }
 
-    final response = await _get(_latestReleaseUri, followRedirects: true);
+    final response = await _get(_latestReleaseUri);
     final Map<String, dynamic> data =
         json.decode(await utf8.decodeStream(response)) as Map<String, dynamic>;
     final assets = data['assets'] as List<dynamic>? ?? const [];
     await _ensureArm64V8aSupported();
     final apkAsset = _selectApkAsset(assets);
-    final version = (data['tag_name'] as String?)?.trim().takeIfNotEmpty();
-    final releaseVersion =
-        version ?? (throw const FormatException('Release tag_name is missing'));
+    final releaseVersion = (data['tag_name'] as String?)?.trim();
+    if (releaseVersion == null || releaseVersion.isEmpty) {
+      throw const FormatException('Release tag_name is missing');
+    }
 
-    return AppReleaseInfo(
+    return _AppReleaseInfo(
       version: releaseVersion,
       apkUrl: apkAsset['browser_download_url'] as String,
       fileName: _buildLocalApkFileName(releaseVersion),
     );
   }
 
-  Future<File> downloadReleaseApk(AppReleaseInfo release) async {
-    final downloadDirectory =
-        await AppInstallerPlatformService.getDownloadDirectory();
-    final directory = Directory(downloadDirectory);
-    if (!await directory.exists()) {
-      await directory.create(recursive: true);
-    }
-
+  Future<File> _downloadReleaseApk(
+    _AppReleaseInfo release, {
+    void Function(int received, int? total)? onDownloadProgress,
+  }) async {
+    final directory = await getTemporaryDirectory();
     final file = File(
       '${directory.path}${Platform.pathSeparator}${release.fileName}',
     );
@@ -155,21 +179,36 @@ class AppUpdateService {
     }
 
     final temporaryFile = File('${file.path}.part');
+    IOSink? sink;
     try {
       if (await temporaryFile.exists()) {
         await temporaryFile.delete();
       }
-      final response = await _get(
-        Uri.parse(release.apkUrl),
-        followRedirects: true,
-      );
-      await response.pipe(temporaryFile.openWrite());
+      final response = await _get(Uri.parse(release.apkUrl));
+      final total = response.contentLength >= 0 ? response.contentLength : null;
+      var received = 0;
+      var lastReportAt = 0;
+      sink = temporaryFile.openWrite();
+      await for (final chunk in response) {
+        sink.add(chunk);
+        received += chunk.length;
+        final now = DateTime.now().millisecondsSinceEpoch;
+        if (now - lastReportAt >= 100) {
+          lastReportAt = now;
+          onDownloadProgress?.call(received, total);
+        }
+      }
+      await sink.flush();
+      await sink.close();
+      sink = null;
+      onDownloadProgress?.call(received, total);
       if (!await temporaryFile.exists() || await temporaryFile.length() == 0) {
         throw FileSystemException('下载完成但文件为空', temporaryFile.path);
       }
       await temporaryFile.rename(file.path);
       return file;
     } catch (_) {
+      await sink?.close();
       if (await temporaryFile.exists()) {
         await temporaryFile.delete();
       }
@@ -178,13 +217,17 @@ class AppUpdateService {
   }
 
   Future<void> _openDownloadedApk(String apkPath) async {
-    final allowed =
-        await AppInstallerPlatformService.canRequestPackageInstalls();
-    if (!allowed) {
-      await AppInstallerPlatformService.openInstallPermissionSettings();
+    if (!await Permission.requestInstallPackages.isGranted) {
+      _pendingInstallPath = apkPath;
+      await Permission.requestInstallPackages.request();
       return;
     }
 
+    _pendingInstallPath = null;
+    await _launchInstaller(apkPath);
+  }
+
+  Future<void> _launchInstaller(String apkPath) async {
     final result = await OpenFilex.open(
       apkPath,
       type: 'application/vnd.android.package-archive',
@@ -204,12 +247,9 @@ class AppUpdateService {
     }
   }
 
-  Future<HttpClientResponse> _get(
-    Uri uri, {
-    required bool followRedirects,
-  }) async {
-    final request = await _httpClient.getUrl(uri);
-    request.followRedirects = followRedirects;
+  Future<HttpClientResponse> _get(Uri uri) async {
+    final request = await _client.getUrl(uri);
+    request.followRedirects = true;
     request.headers.set(HttpHeaders.userAgentHeader, 'vhosts-app-updater');
     request.headers.set(
       HttpHeaders.acceptHeader,
@@ -226,7 +266,7 @@ class AppUpdateService {
   }
 
   Future<void> _ensureArm64V8aSupported() async {
-    final supportedAbis = await AppInfoPlatformService.getSupportedAbis();
+    final supportedAbis = (await DeviceInfoPlugin().androidInfo).supportedAbis;
     if (supportedAbis.contains(_androidAbi)) {
       return;
     }
@@ -276,8 +316,10 @@ class AppUpdateService {
         .map((part) => int.tryParse(part) ?? 0)
         .toList(growable: false);
   }
-}
 
-extension on String {
-  String? takeIfNotEmpty() => isEmpty ? null : this;
+  static final Uri _latestReleaseUri = Uri.parse(
+    'https://api.github.com/repos/xiyang029/vhosts/releases/latest',
+  );
+  static const String _androidAbi = 'arm64-v8a';
+  static const String _releaseApkName = 'app-arm64-v8a-release.apk';
 }

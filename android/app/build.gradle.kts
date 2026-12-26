@@ -15,16 +15,12 @@ val releaseKeyProperties = Properties().apply {
 
 android {
     namespace = "com.xiyang.vhosts"
-    compileSdk = flutter.compileSdkVersion
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-    }
-
-    kotlinOptions {
-        jvmTarget = JavaVersion.VERSION_17.toString()
     }
 
     defaultConfig {
@@ -63,6 +59,12 @@ android {
     }
 }
 
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
+    }
+}
+
 flutter {
     source = "../.."
 }
@@ -73,6 +75,10 @@ android.applicationVariants.all {
             (this as BaseVariantOutputImpl).outputFileName = "vhosts-${versionName}.apk"
         }
     }
+}
+
+dependencies {
+    testImplementation("junit:junit:4.13.2")
 }
 
 tasks.withType<com.flutter.gradle.tasks.FlutterTask>().configureEach {

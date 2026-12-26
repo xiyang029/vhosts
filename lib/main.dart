@@ -1,7 +1,9 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter_localizations/flutter_localizations.dart'
+    show GlobalWidgetsLocalizations;
+import 'package:material_ui/material_ui.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
 import 'app/app_shell.dart';
@@ -21,22 +23,20 @@ class VhostsApp extends StatefulWidget {
   State<VhostsApp> createState() => _VhostsAppState();
 }
 
-class _VhostsAppState extends State<VhostsApp> {
+class _VhostsAppState extends State<VhostsApp> with WidgetsBindingObserver {
   late final AppState _appState = AppState();
   late final Future<void> _bootstrapFuture;
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
-  final AppUpdateService _updateService = AppUpdateService();
-  bool _startupUpdateCheckScheduled = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _bootstrapFuture = _appState.hydrate();
     _bootstrapFuture.then((_) {
-      if (!mounted || _startupUpdateCheckScheduled) {
+      if (!mounted) {
         return;
       }
-      _startupUpdateCheckScheduled = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         unawaited(_runStartupUpdateCheck());
       });
@@ -45,8 +45,21 @@ class _VhostsAppState extends State<VhostsApp> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _appState.dispose();
+    AppUpdateService.instance.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) {
+      return;
+    }
+    final context = _navigatorKey.currentContext;
+    if (context != null && context.mounted) {
+      unawaited(AppUpdateService.instance.resumePendingInstall(context));
+    }
   }
 
   Future<void> _runStartupUpdateCheck() async {
@@ -54,7 +67,7 @@ class _VhostsAppState extends State<VhostsApp> {
     if (context == null || !context.mounted) {
       return;
     }
-    await _updateService.checkForUpdates(context, showUpToDateToast: false);
+    await AppUpdateService.instance.checkForUpdates(context);
   }
 
   @override
@@ -64,12 +77,11 @@ class _VhostsAppState extends State<VhostsApp> {
       child: ShadApp.custom(
         theme: buildVhostsShadTheme(),
         appBuilder: (context) {
-          final materialTheme = buildVhostsMaterialTheme(Theme.of(context));
           return MaterialApp(
             debugShowCheckedModeBanner: false,
             navigatorKey: _navigatorKey,
             title: 'vhosts',
-            theme: materialTheme,
+            theme: Theme.of(context),
             localizationsDelegates: const [
               GlobalShadLocalizations.delegate,
               GlobalMaterialLocalizations.delegate,

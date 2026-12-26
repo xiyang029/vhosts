@@ -29,6 +29,18 @@ class DnsProfile {
     );
   }
 
+  DnsProfile copyWith({bool? enabled}) {
+    return DnsProfile(
+      id: id,
+      name: name,
+      server: server,
+      secondaryServer: secondaryServer,
+      timeoutMs: timeoutMs,
+      retryCount: retryCount,
+      enabled: enabled ?? this.enabled,
+    );
+  }
+
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
       'id': id,

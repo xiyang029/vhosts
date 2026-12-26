@@ -1,10 +1,11 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
 import '../features/dashboard/presentation/dashboard_page.dart';
 import '../features/dns/presentation/dns_page.dart';
 import '../features/hosts/presentation/hosts_page.dart';
 import '../features/settings/presentation/settings_page.dart';
+import 'app_theme.dart';
 
 class AppShell extends StatefulWidget {
   const AppShell({super.key});
@@ -16,7 +17,7 @@ class AppShell extends StatefulWidget {
 class _AppShellState extends State<AppShell> {
   int _index = 0;
 
-  late final List<Widget> _pages = const [
+  static const List<Widget> _pages = [
     DashboardPage(),
     HostsPage(),
     DnsPage(),
@@ -25,31 +26,110 @@ class _AppShellState extends State<AppShell> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = ShadTheme.of(context);
     return Scaffold(
-      body: IndexedStack(index: _index, children: _pages),
-      bottomNavigationBar: NavigationBar(
-        height: 48,
-        selectedIndex: _index,
-        onDestinationSelected: (index) => setState(() => _index = index),
-        destinations: [
-          for (final item in _shellDestinations)
-            NavigationDestination(icon: Icon(item.icon), label: item.label),
+      backgroundColor: theme.colorScheme.background,
+      body: Column(
+        children: [
+          Expanded(
+            child: IndexedStack(index: _index, children: _pages),
+          ),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: theme.colorScheme.background,
+              border: Border(top: BorderSide(color: theme.colorScheme.border)),
+            ),
+            child: SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                child: Row(
+                  children: [
+                    for (var i = 0; i < _destinations.length; i++)
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 2),
+                          child: _NavItem(
+                            destination: _destinations[i],
+                            selected: i == _index,
+                            onTap: () => setState(() => _index = i),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
         ],
       ),
     );
   }
 }
 
-class _ShellDestination {
-  const _ShellDestination({required this.label, required this.icon});
+class _NavItem extends StatelessWidget {
+  const _NavItem({
+    required this.destination,
+    required this.selected,
+    required this.onTap,
+  });
 
-  final String label;
-  final IconData icon;
+  final ({String label, IconData icon}) destination;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = ShadTheme.of(context);
+    final colors = theme.colorScheme;
+
+    return ShadButton.ghost(
+      width: double.infinity,
+      height: 48,
+      padding: EdgeInsets.zero,
+      onPressed: onTap,
+      backgroundColor: selected ? colors.accent : const Color(0x00000000),
+      hoverBackgroundColor: colors.accent,
+      pressedBackgroundColor: colors.accent,
+      foregroundColor: selected ? colors.foreground : colors.mutedForeground,
+      hoverForegroundColor: colors.foreground,
+      pressedForegroundColor: colors.foreground,
+      decoration: ShadDecoration(
+        border: ShadBorder.all(radius: vhostsRadius, width: 0),
+        focusedBorder: ShadBorder.all(
+          color: const Color(0x00000000),
+          width: 1,
+          radius: vhostsRadius,
+        ),
+        secondaryBorder: ShadBorder.none,
+        secondaryFocusedBorder: ShadBorder.all(
+          color: vhostsRingSoft,
+          width: 3,
+          radius: vhostsRadius,
+        ),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(destination.icon, size: 20),
+          const SizedBox(height: 2),
+          Text(
+            destination.label,
+            style: TextStyle(
+              fontSize: 11,
+              height: 16 / 11,
+              fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
-const List<_ShellDestination> _shellDestinations = [
-  _ShellDestination(label: '首页', icon: LucideIcons.house),
-  _ShellDestination(label: 'Hosts', icon: LucideIcons.braces),
-  _ShellDestination(label: 'DNS', icon: LucideIcons.globe),
-  _ShellDestination(label: '设置', icon: LucideIcons.settings),
+const List<({String label, IconData icon})> _destinations = [
+  (label: '首页', icon: LucideIcons.house),
+  (label: 'Hosts', icon: LucideIcons.braces),
+  (label: 'DNS', icon: LucideIcons.globe),
+  (label: '设置', icon: LucideIcons.settings),
 ];

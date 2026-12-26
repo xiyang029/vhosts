@@ -6,11 +6,8 @@ import 'package:shadcn_ui/shadcn_ui.dart';
 import '../../../app/app_state.dart';
 import '../../../app/app_theme.dart';
 import '../../../shared/widgets/labeled_field.dart';
+import '../../../shared/widgets/nova_ui.dart';
 import '../domain/host_rule.dart';
-
-const EdgeInsets _pagePadding = EdgeInsets.fromLTRB(18, 18, 18, 28);
-const EdgeInsets _cardPadding = EdgeInsets.all(16);
-const EdgeInsets _sheetContentPadding = EdgeInsets.fromLTRB(2, 16, 2, 2);
 
 class HostsPage extends StatefulWidget {
   const HostsPage({super.key});
@@ -49,65 +46,62 @@ class _HostsPageState extends State<HostsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = ShadTheme.of(context);
+    final app = AppScope.of(context);
+    final rules = _filteredRules;
+
     return SafeArea(
       child: ListView(
-        padding: _pagePadding,
+        padding: novaPagePadding,
         children: [
-          ShadCard(
-            padding: _cardPadding,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                LabeledField(
-                  label: '搜索规则',
-                  child: ShadInput(
-                    controller: _searchController,
-                    onChanged: (_) => setState(() {}),
-                    leading: const Icon(LucideIcons.search),
-                    placeholder: const Text('域名、IP 或备注'),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                ShadTabs<int>(
-                  value: _filterIndex,
-                  onChanged: (value) {
-                    setState(() => _filterIndex = value);
-                  },
-                  tabs: [
-                    for (final tab in _filterTabs)
-                      ShadTab(
-                        value: tab.value,
-                        content: const SizedBox.shrink(),
-                        child: Text(tab.label),
-                      ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 14),
-          SizedBox(
-            width: double.infinity,
-            child: ShadButton(
+          NovaPageHeader(
+            title: 'Hosts',
+            action: ShadButton(
               onPressed: _openRuleEditor,
-              leading: const Icon(LucideIcons.plus),
+              leading: const Icon(LucideIcons.plus, size: 16),
               child: const Text('新增规则'),
             ),
           ),
-          const SizedBox(height: 14),
-          if (_filteredRules.isEmpty)
-            ShadCard(
-              child: Center(child: Text('没有找到规则', style: theme.textTheme.p)),
+          const SizedBox(height: 16),
+          ShadInput(
+            controller: _searchController,
+            onChanged: (_) => setState(() {}),
+            leading: const Icon(LucideIcons.search, size: 16),
+            placeholder: const Text('搜索域名、IP 或备注'),
+          ),
+          const SizedBox(height: 12),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: ShadTabs<int>(
+              scrollable: true,
+              physics: const NeverScrollableScrollPhysics(),
+              tabBarConstraints: const BoxConstraints.tightFor(height: 26),
+              value: _filterIndex,
+              onChanged: (value) {
+                setState(() => _filterIndex = value);
+              },
+              tabs: [
+                for (final tab in _filterTabs)
+                  ShadTab(value: tab.value, height: 26, child: Text(tab.label)),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          if (rules.isEmpty)
+            NovaEmpty(
+              icon: LucideIcons.inbox,
+              title: '没有找到规则',
+              description: app.hostRules.isEmpty
+                  ? '还没有 Hosts 规则，点击右上角按钮新增。'
+                  : '试试调整搜索关键词或筛选条件。',
             )
           else
-            ..._filteredRules.map((rule) {
+            ...rules.map((rule) {
               return Padding(
-                padding: const EdgeInsets.only(bottom: 10),
+                padding: const EdgeInsets.only(bottom: 12),
                 child: _HostRuleCard(
                   rule: rule,
                   onToggle: (value) {
-                    AppScope.of(context).setHostRuleEnabled(rule.id, value);
+                    app.setHostRuleEnabled(rule.id, value);
                   },
                   onEdit: () => _openRuleEditor(existing: rule),
                   onDelete: () => _confirmDeleteRule(rule),
@@ -127,34 +121,19 @@ class _HostsPageState extends State<HostsPage> {
       builder: (context) => _RuleEditorSheet(existing: existing),
     );
 
-    if (result == null) {
-      return;
+    if (result != null) {
+      app.upsertHostRule(result);
     }
-
-    app.upsertHostRule(result);
   }
 
   Future<void> _confirmDeleteRule(HostRule rule) async {
     final app = AppScope.of(context);
-    final confirmed =
-        await showShadDialog<bool>(
-          context: context,
-          builder: (context) => ShadDialog.alert(
-            title: const Text('删除规则'),
-            description: Text('确认删除 ${rule.domain} 吗？'),
-            actions: [
-              ShadButton.outline(
-                onPressed: () => Navigator.of(context).pop(false),
-                child: const Text('取消'),
-              ),
-              ShadButton(
-                onPressed: () => Navigator.of(context).pop(true),
-                child: const Text('删除'),
-              ),
-            ],
-          ),
-        ) ==
-        true;
+    final confirmed = await showNovaConfirmDialog(
+      context,
+      title: '删除规则',
+      description: '确认删除 ${rule.domain} 吗？此操作无法撤销。',
+      confirmLabel: '删除',
+    );
 
     if (!confirmed) {
       return;
@@ -191,63 +170,73 @@ class _HostRuleCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = ShadTheme.of(context);
+    final note = rule.note.trim();
+
     return ShadCard(
-      padding: _cardPadding,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(rule.domain, style: theme.textTheme.large),
-                    const SizedBox(height: 4),
                     Text(
-                      '${rule.matchType.label} · ${rule.targetIp}',
-                      style: theme.textTheme.muted,
+                      rule.domain,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.p.copyWith(
+                        fontSize: 16,
+                        height: 24 / 16,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      rule.targetIp,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.muted.copyWith(
+                        color: theme.colorScheme.mutedForeground,
+                      ),
                     ),
                   ],
                 ),
               ),
+              const SizedBox(width: 12),
               ShadSwitch(value: rule.enabled, onChanged: onToggle),
             ],
           ),
-          const SizedBox(height: 8),
-          if (rule.note.trim().isNotEmpty)
+          if (note.isNotEmpty) ...[
+            const SizedBox(height: 10),
             Text(
-              rule.note,
-              style: theme.textTheme.p,
+              note,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.muted.copyWith(
+                color: theme.colorScheme.mutedForeground,
+              ),
             ),
-          const SizedBox(height: 8),
+          ],
+          const SizedBox(height: 12),
           Align(
             alignment: Alignment.centerRight,
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                ShadTooltip(
-                  builder: (context) => const Text('编辑'),
-                  child: ShadButton.ghost(
-                    width: 40,
-                    height: 40,
-                    padding: EdgeInsets.zero,
-                    onPressed: onEdit,
-                    child: const Icon(LucideIcons.pencil, size: 18),
-                  ),
+                NovaIconButton(
+                  icon: LucideIcons.pencil,
+                  tooltip: '编辑',
+                  onPressed: onEdit,
                 ),
-                const SizedBox(width: 4),
-                ShadTooltip(
-                  builder: (context) => const Text('删除'),
-                  child: ShadButton.ghost(
-                    width: 40,
-                    height: 40,
-                    padding: EdgeInsets.zero,
-                    onPressed: onDelete,
-                    child: const Icon(LucideIcons.trash2, size: 18),
-                  ),
+                const SizedBox(width: 2),
+                NovaIconButton(
+                  icon: LucideIcons.trash2,
+                  tooltip: '删除',
+                  onPressed: onDelete,
+                  destructive: true,
                 ),
               ],
             ),
@@ -271,8 +260,10 @@ class _RuleEditorSheetState extends State<_RuleEditorSheet> {
   late final TextEditingController _domainController;
   late final TextEditingController _ipController;
   late final TextEditingController _noteController;
-  late HostMatchType _matchType;
   late bool _enabled;
+  String? _domainError;
+  String? _ipError;
+  String? _noteError;
 
   @override
   void initState() {
@@ -284,7 +275,6 @@ class _RuleEditorSheetState extends State<_RuleEditorSheet> {
       text: widget.existing?.targetIp ?? '',
     );
     _noteController = TextEditingController(text: widget.existing?.note ?? '');
-    _matchType = widget.existing?.matchType ?? HostMatchType.exact;
     _enabled = widget.existing?.enabled ?? true;
   }
 
@@ -301,85 +291,70 @@ class _RuleEditorSheetState extends State<_RuleEditorSheet> {
     return ShadSheet(
       title: Text(widget.existing == null ? '新增规则' : '编辑规则'),
       constraints: const BoxConstraints(maxWidth: 560),
-      actions: [ShadButton(onPressed: _save, child: const Text('保存'))],
-      child: Padding(
-        padding: _sheetContentPadding,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            LabeledField(
-              label: '域名',
-              child: ShadInput(
-                controller: _domainController,
-                placeholder: Text(_domainHintText(_matchType)),
-              ),
-            ),
-            const SizedBox(height: 12),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('匹配类型'),
-                const SizedBox(height: 6),
-                ShadSelect<HostMatchType>(
-                  minWidth: double.infinity,
-                  initialValue: _matchType,
-                  placeholder: const Text('匹配类型'),
-                  options: HostMatchType.values
-                      .map(
-                        (type) =>
-                            ShadOption(value: type, child: Text(type.label)),
-                      )
-                      .toList(),
-                  selectedOptionBuilder: (context, selected) {
-                    return Text(selected.label);
-                  },
-                  onChanged: (selected) {
-                    if (selected != null) {
-                      setState(() => _matchType = selected);
-                    }
-                  },
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              _matchTypeHelpText(_matchType),
-              style: ShadTheme.of(context).textTheme.muted,
-            ),
-            const SizedBox(height: 12),
-            LabeledField(
-              label: '目标 IP',
-              child: ShadInput(
-                controller: _ipController,
-                placeholder: const Text('例如 127.0.0.1'),
-              ),
-            ),
-            const SizedBox(height: 12),
-            LabeledField(
-              label: '备注',
-              child: ShadInput(
-                controller: _noteController,
-                placeholder: const Text('可选，最多 40 个字符'),
-              ),
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    '立即启用',
-                    style: ShadTheme.of(context).textTheme.small,
-                  ),
-                ),
-                ShadSwitch(
-                  value: _enabled,
-                  onChanged: (value) => setState(() => _enabled = value),
-                ),
-              ],
-            ),
-          ],
+      actions: [
+        ShadButton(
+          width: double.infinity,
+          onPressed: _save,
+          child: const Text('保存'),
         ),
+      ],
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          LabeledField(
+            label: '域名',
+            description:
+                '以 *. 开头表示同时匹配该域名和所有子域名，例如 *.example.com 匹配 example.com 和 a.example.com',
+            errorText: _domainError,
+            child: ShadInput(
+              controller: _domainController,
+              placeholder: const Text('example.com 或 *.example.com'),
+              decoration: novaErrorDecoration(_domainError != null),
+              onChanged: (_) {
+                if (_domainError != null) {
+                  setState(() => _domainError = null);
+                }
+              },
+            ),
+          ),
+          const SizedBox(height: 16),
+          LabeledField(
+            label: '目标 IP',
+            errorText: _ipError,
+            child: ShadInput(
+              controller: _ipController,
+              placeholder: const Text('例如 127.0.0.1'),
+              decoration: novaErrorDecoration(_ipError != null),
+              onChanged: (_) {
+                if (_ipError != null) {
+                  setState(() => _ipError = null);
+                }
+              },
+            ),
+          ),
+          const SizedBox(height: 16),
+          LabeledField(
+            label: '备注',
+            errorText: _noteError,
+            child: ShadInput(
+              controller: _noteController,
+              placeholder: const Text('可选，最多 40 个字符'),
+              decoration: novaErrorDecoration(_noteError != null),
+              onChanged: (_) {
+                if (_noteError != null) {
+                  setState(() => _noteError = null);
+                }
+              },
+            ),
+          ),
+          const SizedBox(height: 16),
+          NovaSwitchField(
+            label: '立即启用',
+            value: _enabled,
+            onChanged: (value) => setState(() => _enabled = value),
+          ),
+        ],
       ),
     );
   }
@@ -387,21 +362,26 @@ class _RuleEditorSheetState extends State<_RuleEditorSheet> {
   void _save() {
     final domain = _domainController.text.trim();
     final ip = _ipController.text.trim();
+    final note = _noteController.text.trim();
 
-    if (domain.isEmpty || ip.isEmpty) {
-      showVhostsToast(context, '请先填写域名和目标 IP');
-      return;
-    }
-    if (!_isValidHostPattern(domain, _matchType)) {
-      showVhostsToast(context, '域名或匹配类型格式不正确');
-      return;
-    }
-    if (InternetAddress.tryParse(ip) == null) {
-      showVhostsToast(context, '目标 IP 格式不正确');
-      return;
-    }
-    if (_noteController.text.trim().length > 40) {
-      showVhostsToast(context, '备注请控制在 40 个字符以内');
+    final domainError = domain.isEmpty
+        ? '请输入域名'
+        : !_isValidHostPattern(domain)
+        ? '通配域名需要以 *. 开头，例如 *.example.com'
+        : null;
+    final ipError = ip.isEmpty
+        ? '请输入目标 IP'
+        : InternetAddress.tryParse(ip) == null
+        ? '请输入有效的 IPv4 或 IPv6 地址'
+        : null;
+    final noteError = note.length > 40 ? '备注请控制在 40 个字符以内' : null;
+
+    setState(() {
+      _domainError = domainError;
+      _ipError = ipError;
+      _noteError = noteError;
+    });
+    if (domainError != null || ipError != null || noteError != null) {
       return;
     }
 
@@ -410,10 +390,9 @@ class _RuleEditorSheetState extends State<_RuleEditorSheet> {
       HostRule(
         id: widget.existing?.id ?? 'hr_${now.millisecondsSinceEpoch}',
         domain: domain,
-        matchType: _matchType,
         targetIp: ip,
         enabled: _enabled,
-        note: _noteController.text.trim(),
+        note: note,
         createdAt: widget.existing?.createdAt ?? now,
         updatedAt: now,
       ),
@@ -421,27 +400,17 @@ class _RuleEditorSheetState extends State<_RuleEditorSheet> {
   }
 }
 
-bool _isValidHostPattern(String domain, HostMatchType matchType) {
+bool _isValidHostPattern(String domain) {
   final value = domain.trim();
   if (value.isEmpty) {
     return false;
   }
-  return switch (matchType) {
-    HostMatchType.exact => !value.contains('*'),
-    HostMatchType.suffix => value.startsWith('*.') && value.length > 2,
-  };
-}
-
-String _domainHintText(HostMatchType matchType) {
-  return switch (matchType) {
-    HostMatchType.exact => '例如 example.com',
-    HostMatchType.suffix => '例如 *.example.com',
-  };
-}
-
-String _matchTypeHelpText(HostMatchType matchType) {
-  return switch (matchType) {
-    HostMatchType.exact => '精确匹配：直接填写完整域名，例如 example.com',
-    HostMatchType.suffix => '后缀匹配：必须以 *. 开头，只匹配子域，不匹配根域，例如 *.example.com',
-  };
+  if (!value.contains('*')) {
+    return true;
+  }
+  if (!value.startsWith('*.')) {
+    return false;
+  }
+  final base = value.substring(2);
+  return base.isNotEmpty && !base.contains('*');
 }

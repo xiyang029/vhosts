@@ -1,117 +1,358 @@
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:fluttertoast/fluttertoast.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
-const vhostsAccent = Color(0xFFFB7299);
-const vhostsSoftBorder = Color(0xFFE7E9EE);
-const vhostsMutedText = Color(0xFF7E8492);
-const vhostsPrimaryText = Color(0xFF2F3440);
-const vhostsScaffoldBackground = Colors.white;
-const vhostsOnAccent = Color(0xFFFFFFFF);
-const vhostsError = Color(0xFFE65C84);
+// shadcn/ui base-nova（neutral）设计令牌。
+const vhostsBackground = Color(0xFFFFFFFF);
+const vhostsForeground = Color(0xFF0A0A0A);
+const vhostsCard = Color(0xFFFFFFFF);
+const vhostsPopover = Color(0xFFFFFFFF);
+const vhostsPrimary = Color(0xFF171717);
+const vhostsPrimaryForeground = Color(0xFFFAFAFA);
+const vhostsSecondary = Color(0xFFF5F5F5);
+const vhostsSecondaryForeground = Color(0xFF171717);
+const vhostsMuted = Color(0xFFF5F5F5);
+const vhostsMutedForeground = Color(0xFF737373);
+const vhostsAccent = Color(0xFFF5F5F5);
+const vhostsAccentForeground = Color(0xFF171717);
+const vhostsDestructive = Color(0xFFE7000B);
+const vhostsDestructiveForeground = Color(0xFFFAFAFA);
+const vhostsBorder = Color(0xFFE5E5E5);
+const vhostsInput = Color(0xFFE5E5E5);
+const vhostsRing = Color(0xFFA1A1A1);
+const vhostsRingSoft = Color(0x80A1A1A1);
 const vhostsSuccess = Color(0xFF027A48);
 const vhostsWarning = Color(0xFFB54708);
-const vhostsDanger = Color(0xFFB42318);
-const vhostsNeutral = Color(0xFF667085);
-const vhostsVpnActive = vhostsSuccess;
-const vhostsVpnInactive = vhostsAccent;
-const vhostsVpnUnauthorized = vhostsWarning;
 
-class _VhostsToastPlatformService {
-  static const MethodChannel _channel = MethodChannel('vhosts/toast');
+const BorderRadius vhostsRadiusSm = BorderRadius.all(Radius.circular(8));
+const BorderRadius vhostsRadius = BorderRadius.all(Radius.circular(10));
+const BorderRadius vhostsRadiusXl = BorderRadius.all(Radius.circular(14));
 
-  static bool get _supportedPlatform =>
-      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
-
-  static Future<void> showToast(String message, {bool long = false}) async {
-    if (!_supportedPlatform) {
-      return;
-    }
-
-    try {
-      await _channel.invokeMethod<void>('showToast', <String, Object?>{
-        'message': message,
-        'long': long,
-      });
-    } on PlatformException {
-      return;
-    }
-  }
-}
+const Duration _motion = Duration(milliseconds: 150);
 
 void showVhostsToast(
   BuildContext context,
   String message, {
   bool long = false,
 }) {
-  _VhostsToastPlatformService.showToast(message, long: long);
-
-  if (_VhostsToastPlatformService._supportedPlatform || !context.mounted) {
+  if (!context.mounted ||
+      message.isEmpty ||
+      kIsWeb ||
+      defaultTargetPlatform != TargetPlatform.android) {
     return;
   }
-
-  ScaffoldMessenger.of(context).showSnackBar(
-    SnackBar(
-      content: Text(message),
-      duration: long ? const Duration(seconds: 4) : const Duration(seconds: 2),
-    ),
-  );
-}
-
-ThemeData buildVhostsMaterialTheme(ThemeData baseTheme) {
-  return baseTheme.copyWith(
-    navigationBarTheme: NavigationBarThemeData(
-      indicatorColor: Colors.transparent,
-      overlayColor: WidgetStateProperty.all(Colors.transparent),
-      iconTheme: WidgetStateProperty.resolveWith((states) {
-        final isSelected = states.contains(WidgetState.selected);
-        return IconThemeData(
-          color: isSelected ? vhostsAccent : vhostsMutedText,
-          size: 20,
-        );
-      }),
-      labelTextStyle: WidgetStateProperty.resolveWith((states) {
-        final isSelected = states.contains(WidgetState.selected);
-        return TextStyle(
-          color: isSelected ? vhostsAccent : vhostsMutedText,
-          fontSize: 12,
-          fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
-        );
-      }),
-    ),
+  Fluttertoast.showToast(
+    msg: message,
+    toastLength: long ? Toast.LENGTH_LONG : Toast.LENGTH_SHORT,
   );
 }
 
 ShadThemeData buildVhostsShadTheme() {
+  const labelStyle = TextStyle(
+    fontSize: 14,
+    height: 14 / 14,
+    fontWeight: FontWeight.w500,
+    color: vhostsForeground,
+  );
+  const bodyStyle = TextStyle(
+    fontSize: 14,
+    height: 20 / 14,
+    fontWeight: FontWeight.w400,
+    color: vhostsForeground,
+  );
+  const mutedStyle = TextStyle(
+    fontSize: 14,
+    height: 20 / 14,
+    fontWeight: FontWeight.w400,
+    color: vhostsMutedForeground,
+  );
+  const buttonStyle = TextStyle(
+    fontSize: 14,
+    height: 20 / 14,
+    fontWeight: FontWeight.w500,
+  );
+  const titleStyle = TextStyle(
+    fontSize: 16,
+    height: 24 / 16,
+    fontWeight: FontWeight.w500,
+    color: vhostsForeground,
+  );
+  const badgePadding = EdgeInsets.symmetric(horizontal: 8, vertical: 2);
+  final controlBorder = ShadBorder.all(
+    color: vhostsInput,
+    width: 1,
+    radius: vhostsRadius,
+  );
+  final controlFocusedBorder = ShadBorder.all(
+    color: vhostsRing,
+    width: 1,
+    radius: vhostsRadius,
+  );
+  final transparentBorder = ShadBorder.all(
+    color: const Color(0x00000000),
+    width: 1,
+    radius: vhostsRadius,
+  );
+  final noBorder = ShadBorder.all(
+    color: const Color(0x00000000),
+    width: 0,
+    radius: vhostsRadius,
+  );
+  final focusRing = ShadBorder.all(
+    color: vhostsRingSoft,
+    width: 3,
+    radius: vhostsRadius,
+  );
+
+  ShadButtonTheme buttonTheme({
+    Color? backgroundColor,
+    Color? hoverBackgroundColor,
+    Color? foregroundColor,
+    Color? hoverForegroundColor = vhostsForeground,
+    required ShadBorder border,
+    ShadBorder? focusedBorder,
+  }) {
+    return ShadButtonTheme(
+      backgroundColor: backgroundColor,
+      hoverBackgroundColor: hoverBackgroundColor,
+      pressedBackgroundColor: hoverBackgroundColor ?? backgroundColor,
+      foregroundColor: foregroundColor,
+      hoverForegroundColor: hoverForegroundColor,
+      pressedForegroundColor: hoverForegroundColor,
+      textStyle: buttonStyle,
+      gap: 6,
+      cursor: SystemMouseCursors.click,
+      decoration: ShadDecoration(
+        border: border,
+        focusedBorder: focusedBorder ?? controlFocusedBorder,
+        secondaryBorder: ShadBorder.none,
+        secondaryFocusedBorder: focusRing,
+      ),
+    );
+  }
+
+  const dialogTheme = ShadDialogTheme(
+    useSafeArea: false,
+    backgroundColor: vhostsPopover,
+    radius: vhostsRadiusXl,
+    border: Border.fromBorderSide(BorderSide(color: Color(0x1A0A0A0A))),
+    shadows: <BoxShadow>[],
+    padding: EdgeInsets.all(16),
+    gap: 12,
+    actionsAxis: Axis.horizontal,
+    actionsMainAxisSize: MainAxisSize.max,
+    actionsMainAxisAlignment: MainAxisAlignment.end,
+    actionsGap: 8,
+    constraints: BoxConstraints(maxWidth: 384),
+    removeBorderRadiusWhenTiny: false,
+    expandActionsWhenTiny: false,
+    titleStyle: titleStyle,
+    descriptionStyle: mutedStyle,
+  );
+
   return ShadThemeData(
-    disableSecondaryBorder: true,
-    radius: const BorderRadius.all(Radius.circular(16)),
-    colorScheme: const ShadZincColorScheme.light(
-      primary: vhostsAccent,
-      foreground: vhostsPrimaryText,
-      mutedForeground: vhostsMutedText,
-      background: vhostsScaffoldBackground,
-      border: vhostsSoftBorder,
-      input: vhostsSoftBorder,
-      ring: vhostsAccent,
-      destructive: vhostsError,
+    radius: vhostsRadius,
+    colorScheme: const ShadColorScheme(
+      background: vhostsBackground,
+      foreground: vhostsForeground,
+      card: vhostsCard,
+      cardForeground: vhostsForeground,
+      popover: vhostsPopover,
+      popoverForeground: vhostsForeground,
+      primary: vhostsPrimary,
+      primaryForeground: vhostsPrimaryForeground,
+      secondary: vhostsSecondary,
+      secondaryForeground: vhostsSecondaryForeground,
+      muted: vhostsMuted,
+      mutedForeground: vhostsMutedForeground,
+      accent: vhostsAccent,
+      accentForeground: vhostsAccentForeground,
+      destructive: vhostsDestructive,
+      destructiveForeground: vhostsDestructiveForeground,
+      border: vhostsBorder,
+      input: vhostsInput,
+      ring: vhostsRing,
+      selection: Color(0x33171717),
     ),
-    alertDialogTheme: const ShadDialogTheme(
-      useSafeArea: false,
-      padding: EdgeInsets.fromLTRB(24, 24, 24, 24),
-      radius: BorderRadius.all(Radius.circular(16)),
-      removeBorderRadiusWhenTiny: false,
+    decoration: ShadDecoration(
+      secondaryBorder: noBorder,
+      secondaryFocusedBorder: focusRing,
+      errorBorder: ShadBorder.all(
+        color: vhostsDestructive,
+        width: 1,
+        radius: vhostsRadius,
+      ),
+      secondaryErrorBorder: ShadBorder.all(
+        color: Color(0x33E7000B),
+        width: 3,
+        radius: vhostsRadius,
+      ),
+      labelStyle: labelStyle,
+      descriptionStyle: mutedStyle,
+      errorStyle: TextStyle(
+        fontSize: 14,
+        height: 20 / 14,
+        color: vhostsDestructive,
+      ),
+      labelPadding: EdgeInsets.only(bottom: 8),
+      descriptionPadding: EdgeInsets.only(top: 6),
+      errorPadding: EdgeInsets.only(top: 6),
     ),
-    primaryDialogTheme: const ShadDialogTheme(
-      useSafeArea: false,
-      padding: EdgeInsets.fromLTRB(24, 24, 24, 24),
-      radius: BorderRadius.all(Radius.circular(16)),
-      removeBorderRadiusWhenTiny: false,
+    buttonSizesTheme: const ShadButtonSizesTheme(
+      regular: ShadButtonSizeTheme(
+        height: 32,
+        padding: EdgeInsets.symmetric(horizontal: 10),
+      ),
     ),
+    primaryButtonTheme: buttonTheme(
+      backgroundColor: vhostsPrimary,
+      hoverBackgroundColor: vhostsPrimary.withValues(alpha: .8),
+      foregroundColor: vhostsPrimaryForeground,
+      hoverForegroundColor: vhostsPrimaryForeground,
+      border: transparentBorder,
+    ),
+    outlineButtonTheme: buttonTheme(
+      backgroundColor: vhostsBackground,
+      hoverBackgroundColor: vhostsMuted,
+      foregroundColor: vhostsForeground,
+      border: ShadBorder.all(
+        color: vhostsBorder,
+        width: 1,
+        radius: vhostsRadius,
+      ),
+    ),
+    ghostButtonTheme: buttonTheme(
+      backgroundColor: const Color(0x00000000),
+      hoverBackgroundColor: vhostsMuted,
+      foregroundColor: vhostsForeground,
+      border: transparentBorder,
+    ),
+    destructiveButtonTheme: buttonTheme(
+      backgroundColor: vhostsDestructive.withValues(alpha: .1),
+      hoverBackgroundColor: vhostsDestructive.withValues(alpha: .2),
+      foregroundColor: vhostsDestructive,
+      hoverForegroundColor: vhostsDestructive,
+      border: transparentBorder,
+    ),
+    cardTheme: ShadCardTheme(
+      backgroundColor: vhostsCard,
+      padding: const EdgeInsets.all(16),
+      radius: vhostsRadiusXl,
+      border: ShadBorder.all(
+        color: const Color(0x1A0A0A0A),
+        width: 1,
+        radius: vhostsRadiusXl,
+      ),
+      shadows: const <BoxShadow>[],
+      clipBehavior: Clip.antiAlias,
+    ),
+    inputTheme: ShadInputTheme(
+      style: bodyStyle,
+      placeholderStyle: mutedStyle,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      gap: 8,
+      decoration: ShadDecoration(
+        border: controlBorder,
+        focusedBorder: controlFocusedBorder,
+        secondaryBorder: noBorder,
+        secondaryFocusedBorder: focusRing,
+      ),
+    ),
+    tabsTheme: ShadTabsTheme(
+      gap: 0,
+      padding: EdgeInsets.all(3),
+      decoration: ShadDecoration(
+        color: vhostsMuted,
+        border: ShadBorder.all(radius: vhostsRadius, width: 0),
+        secondaryBorder: ShadBorder.none,
+      ),
+      tabPadding: EdgeInsets.symmetric(horizontal: 8),
+      tabBackgroundColor: Color(0x00000000),
+      tabHoverBackgroundColor: Color(0x00000000),
+      tabSelectedBackgroundColor: vhostsBackground,
+      tabSelectedHoverBackgroundColor: vhostsBackground,
+      tabSelectedShadows: ShadShadows.sm,
+      tabForegroundColor: Color(0x990A0A0A),
+      tabHoverForegroundColor: vhostsForeground,
+      tabSelectedForegroundColor: vhostsForeground,
+      tabTextStyle: buttonStyle,
+      tabDecoration: ShadDecoration(
+        border: ShadBorder.all(radius: vhostsRadiusSm, width: 0),
+        secondaryBorder: ShadBorder.none,
+        secondaryFocusedBorder: ShadBorder.all(
+          color: vhostsRingSoft,
+          width: 3,
+          radius: vhostsRadiusSm,
+        ),
+      ),
+      tabSelectedDecoration: ShadDecoration(
+        border: ShadBorder.all(radius: vhostsRadiusSm, width: 0),
+        secondaryBorder: ShadBorder.none,
+        secondaryFocusedBorder: ShadBorder.all(
+          color: vhostsRingSoft,
+          width: 3,
+          radius: vhostsRadiusSm,
+        ),
+      ),
+    ),
+    switchTheme: ShadSwitchTheme(
+      width: 32,
+      height: 18.4,
+      margin: 1.2,
+      duration: _motion,
+      thumbColor: vhostsBackground,
+      uncheckedTrackColor: vhostsInput,
+      checkedTrackColor: vhostsPrimary,
+      decoration: ShadDecoration(
+        border: ShadBorder.all(
+          radius: BorderRadius.all(Radius.circular(999)),
+          width: 0,
+        ),
+        secondaryBorder: ShadBorder.none,
+        secondaryFocusedBorder: ShadBorder.all(
+          color: vhostsRingSoft,
+          width: 3,
+          radius: BorderRadius.all(Radius.circular(999)),
+        ),
+      ),
+    ),
+    primaryBadgeTheme: const ShadBadgeTheme(
+      backgroundColor: vhostsPrimary,
+      foregroundColor: vhostsPrimaryForeground,
+      padding: badgePadding,
+    ),
+    outlineBadgeTheme: const ShadBadgeTheme(
+      foregroundColor: vhostsForeground,
+      padding: badgePadding,
+    ),
+    tooltipTheme: ShadTooltipTheme(
+      waitDuration: Duration.zero,
+      duration: const Duration(milliseconds: 100),
+      reverseDuration: const Duration(milliseconds: 100),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: const ShadDecoration(
+        color: vhostsForeground,
+        border: ShadBorder.none,
+        shadows: <BoxShadow>[],
+      ),
+    ),
+    alertDialogTheme: dialogTheme,
     sheetTheme: const ShadSheetTheme(
       useSafeArea: false,
-      radius: BorderRadius.vertical(top: Radius.circular(16)),
+      backgroundColor: vhostsPopover,
+      radius: BorderRadius.zero,
+      border: Border(top: BorderSide(color: vhostsBorder)),
+      shadows: ShadShadows.lg,
+      padding: EdgeInsets.all(16),
+      gap: 16,
+      actionsAxis: Axis.vertical,
+      actionsMainAxisSize: MainAxisSize.max,
+      actionsMainAxisAlignment: MainAxisAlignment.end,
+      removeBorderRadiusWhenTiny: false,
+      expandActionsWhenTiny: false,
+      titleStyle: titleStyle,
+      descriptionStyle: mutedStyle,
     ),
   );
 }

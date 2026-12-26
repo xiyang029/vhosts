@@ -1,10 +1,8 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
-import '../../../app/app_theme.dart';
 import '../../../core/services/app_update_service.dart';
-
-const EdgeInsets _pagePadding = EdgeInsets.fromLTRB(18, 18, 18, 28);
+import '../../../shared/widgets/nova_ui.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
@@ -14,38 +12,55 @@ class SettingsPage extends StatefulWidget {
 }
 
 class _SettingsPageState extends State<SettingsPage> {
-  final AppUpdateService _updateService = AppUpdateService();
   bool _checkingUpdate = false;
+  double? _downloadProgress;
 
   @override
   Widget build(BuildContext context) {
     final theme = ShadTheme.of(context);
-    final checkingUpdate = _checkingUpdate;
+    final colors = theme.colorScheme;
+    final progress = _downloadProgress;
+    final progressLabel = progress == null
+        ? null
+        : '下载中 ${(progress * 100).clamp(0, 100).round()}%';
 
     return SafeArea(
       child: ListView(
-        padding: _pagePadding,
+        padding: novaPagePadding,
         children: [
+          const NovaPageHeader(title: '设置'),
+          const SizedBox(height: 16),
           ShadCard(
             padding: EdgeInsets.zero,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _SettingsRow(
-                  icon: LucideIcons.download,
-                  title: checkingUpdate ? '检查中...' : '检查更新',
-                  onTap: checkingUpdate ? null : _checkForUpdates,
-                  trailing: checkingUpdate
-                      ? SizedBox.square(
-                          dimension: 16,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: theme.colorScheme.primary,
-                          ),
-                        )
-                      : const Icon(LucideIcons.chevronRight),
-                ),
-              ],
+            child: ShadButton.ghost(
+              width: double.infinity,
+              height: 48,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              expands: true,
+              enabled: !_checkingUpdate,
+              onPressed: _checkForUpdates,
+              leading: Icon(
+                LucideIcons.download,
+                size: 16,
+                color: colors.mutedForeground,
+              ),
+              trailing: _checkingUpdate
+                  ? SizedBox.square(
+                      dimension: 16,
+                      child: CircularProgressIndicator(
+                        value: progress,
+                        strokeWidth: 2,
+                        color: colors.primary,
+                      ),
+                    )
+                  : Icon(
+                      LucideIcons.chevronRight,
+                      size: 16,
+                      color: colors.mutedForeground,
+                    ),
+              child: Text(
+                progressLabel ?? (_checkingUpdate ? '检查中...' : '检查更新'),
+              ),
             ),
           ),
         ],
@@ -57,59 +72,27 @@ class _SettingsPageState extends State<SettingsPage> {
     if (_checkingUpdate) {
       return;
     }
-
-    setState(() => _checkingUpdate = true);
+    setState(() {
+      _checkingUpdate = true;
+      _downloadProgress = null;
+    });
     try {
-      await _updateService.checkForUpdates(context);
-    } catch (error) {
-      if (!mounted) {
-        return;
-      }
-      showVhostsToast(context, '检查更新失败：$error');
+      await AppUpdateService.instance.checkForUpdates(
+        context,
+        onDownloadProgress: (received, total) {
+          if (!mounted || total == null || total <= 0) {
+            return;
+          }
+          setState(() => _downloadProgress = received / total);
+        },
+      );
     } finally {
       if (mounted) {
-        setState(() => _checkingUpdate = false);
+        setState(() {
+          _checkingUpdate = false;
+          _downloadProgress = null;
+        });
       }
     }
-  }
-}
-
-class _SettingsRow extends StatelessWidget {
-  const _SettingsRow({
-    required this.icon,
-    required this.title,
-    required this.trailing,
-    this.onTap,
-  });
-
-  final IconData icon;
-  final String title;
-  final Widget trailing;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = ShadTheme.of(context);
-    final content = Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
-      child: Row(
-        children: [
-          Icon(icon, size: 20, color: theme.colorScheme.mutedForeground),
-          const SizedBox(width: 12),
-          Expanded(child: Text(title, style: theme.textTheme.p)),
-          const SizedBox(width: 12),
-          trailing,
-        ],
-      ),
-    );
-
-    if (onTap == null) {
-      return content;
-    }
-
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(onTap: onTap, child: content),
-    );
   }
 }

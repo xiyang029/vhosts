@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.0.11+12
+version: 1.0.12+13
 
 environment:
   sdk: ^3.11.4
@@ -28,15 +28,22 @@ environment:
 # the latest version available on pub.dev. To see which dependencies have newer
 # versions available, run `flutter pub outdated`.
 dependencies:
+  cupertino_ui: ^1.1.8
+  device_info_plus: ^13.3.0
   flutter:
     sdk: flutter
   flutter_localizations:
     sdk: flutter
 
-  lucide_icons_flutter: ^3.1.14
-  open_filex: ^4.7.0
-  shadcn_ui: ^0.54.0
-
+  fluttertoast: ^10.0.3
+  lucide_icons_flutter: ^4.0.5
+  material_ui: ^1.14.0
+  open_filex: ^5.0.0
+  package_info_plus: ^10.2.2
+  path_provider: ^2.1.7
+  permission_handler: ^13.1.1
+  shadcn_ui: ^0.61.2
+  shared_preferences: ^2.5.6
 dev_dependencies:
   flutter_test:
     sdk: flutter

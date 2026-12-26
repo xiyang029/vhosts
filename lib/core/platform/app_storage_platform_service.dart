@@ -1,40 +1,22 @@
-import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class AppStoragePlatformService {
-  static const MethodChannel _channel = MethodChannel('vhosts/app');
-
-  static bool get _supportedPlatform =>
-      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+  static const String _stateKey = 'state_json';
+  static final SharedPreferencesAsync _preferences = SharedPreferencesAsync();
 
   static Future<String?> load() async {
-    if (!_supportedPlatform) {
-      return null;
-    }
-
     try {
-      return await _channel.invokeMethod<String>('loadAppState');
-    } on PlatformException {
-      return null;
-    } on MissingPluginException {
+      return await _preferences.getString(_stateKey);
+    } catch (_) {
       return null;
     }
   }
 
   static Future<bool> save(String stateJson) async {
-    if (!_supportedPlatform) {
-      return false;
-    }
-
     try {
-      return await _channel.invokeMethod<bool>(
-            'saveAppState',
-            <String, Object?>{'stateJson': stateJson},
-          ) ??
-          false;
-    } on PlatformException {
-      return false;
-    } on MissingPluginException {
+      await _preferences.setString(_stateKey, stateJson);
+      return true;
+    } catch (_) {
       return false;
     }
   }
