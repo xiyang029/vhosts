@@ -31,13 +31,35 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-          cache: gradle
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
+
+      - name: Cache pub packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.pub-cache
+          key: ${{ runner.os }}-pub-${{ hashFiles('pubspec.lock', 'pubspec.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-pub-
+
+      - name: Cache Android NDK and SDK
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.android
+            /usr/local/lib/android/sdk/ndk
+            /usr/local/lib/android/sdk/platforms/android-37
+            /usr/local/lib/android/sdk/cmake
+          key: ${{ runner.os }}-android-${{ hashFiles('android/app/build.gradle.kts', 'android/settings.gradle.kts') }}
+          restore-keys: |
+            ${{ runner.os }}-android-
 
       - name: Read version
         id: version
