@@ -6,7 +6,6 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
 import android.net.VpnService
-import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.util.Log
 import java.io.FileInputStream
@@ -37,10 +36,7 @@ class DnsVpnService : VpnService() {
                 broadcast(STATUS_STARTING)
                 startTunnel(intent)
             }
-            else -> {
-                stopSelf()
-                return START_NOT_STICKY
-            }
+            else -> stopSelf()
         }
         return START_NOT_STICKY
     }
@@ -355,11 +351,9 @@ class DnsVpnService : VpnService() {
     private fun createNotification(): Notification {
         val channelId = "vhosts_dns"
         val manager = getSystemService(NotificationManager::class.java)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            manager.createNotificationChannel(
-                NotificationChannel(channelId, "vhosts DNS", NotificationManager.IMPORTANCE_LOW),
-            )
-        }
+        manager.createNotificationChannel(
+            NotificationChannel(channelId, "vhosts DNS", NotificationManager.IMPORTANCE_LOW),
+        )
         val pendingIntent = PendingIntent.getActivity(
             this,
             0,
@@ -399,7 +393,6 @@ class DnsVpnService : VpnService() {
         private const val TAG = "DnsVpnService"
         private const val NOTIFICATION_ID = 1001
         private const val TUN_MTU = 1500
-        private const val DNS_PORT = 53
         private const val MAX_PACKET_SIZE = 32767
         private const val RESOLVER_THREADS = 4
         private const val RESOLVER_QUEUE_CAPACITY = 128
@@ -411,6 +404,8 @@ class DnsVpnService : VpnService() {
         private val DNS_IPV6_ADDRESS_BYTES: ByteArray by lazy { InetAddress.getByName(DNS_IPV6_ADDRESS).address }
     }
 }
+
+private const val DNS_PORT = 53
 
 internal object IpPacketParser {
     private const val UDP_HEADER = 17
@@ -427,7 +422,6 @@ internal object IpPacketParser {
         val source: ByteArray,
         val destination: ByteArray,
         val sourcePort: Int,
-        val destinationPort: Int,
         val query: ByteArray,
     )
 
@@ -442,7 +436,6 @@ internal object IpPacketParser {
 
     private fun parseIpv4(packet: ByteArray, length: Int): DnsRequest? {
         if (length < IPV4_MIN_HEADER + UDP_HEADER_LENGTH) return null
-        if ((packet[0].toInt() ushr 4) != 4) return null
         val ihl = (packet[0].toInt() and 0x0f) * 4
         if (ihl < IPV4_MIN_HEADER || length < ihl + UDP_HEADER_LENGTH) return null
         if (packet[9].toInt() and 0xff != UDP_HEADER) return null
@@ -451,8 +444,7 @@ internal object IpPacketParser {
         // 非首片 IPv4 分片不包含 UDP 头。
         if ((u16(packet, 6) and 0x1fff) != 0) return null
         val udpOffset = ihl
-        val destinationPort = u16(packet, udpOffset + 2)
-        if (destinationPort != 53) return null
+        if (u16(packet, udpOffset + 2) != DNS_PORT) return null
         val udpLength = u16(packet, udpOffset + 4)
         if (udpLength < UDP_HEADER_LENGTH || udpOffset + udpLength > totalLength) return null
         return DnsRequest(
@@ -460,21 +452,18 @@ internal object IpPacketParser {
             source = packet.copyOfRange(12, 16),
             destination = packet.copyOfRange(16, 20),
             sourcePort = u16(packet, udpOffset),
-            destinationPort = destinationPort,
             query = packet.copyOfRange(udpOffset + UDP_HEADER_LENGTH, udpOffset + udpLength),
         )
     }
 
     private fun parseIpv6(packet: ByteArray, length: Int): DnsRequest? {
         if (length < IPV6_HEADER + UDP_HEADER_LENGTH) return null
-        if ((packet[0].toInt() ushr 4) != 6) return null
         val payloadLength = u16(packet, 4)
         if (payloadLength == 0) return null
         val packetLength = IPV6_HEADER + payloadLength
         if (packetLength > length) return null
         val udpOffset = ipv6UdpOffset(packet, packetLength) ?: return null
-        val destinationPort = u16(packet, udpOffset + 2)
-        if (destinationPort != 53) return null
+        if (u16(packet, udpOffset + 2) != DNS_PORT) return null
         val udpLength = u16(packet, udpOffset + 4)
         if (udpLength < UDP_HEADER_LENGTH || udpOffset + udpLength > packetLength) return null
         return DnsRequest(
@@ -482,7 +471,6 @@ internal object IpPacketParser {
             source = packet.copyOfRange(8, 24),
             destination = packet.copyOfRange(24, 40),
             sourcePort = u16(packet, udpOffset),
-            destinationPort = destinationPort,
             query = packet.copyOfRange(udpOffset + UDP_HEADER_LENGTH, udpOffset + udpLength),
         )
     }

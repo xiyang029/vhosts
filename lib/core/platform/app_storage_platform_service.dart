@@ -12,12 +12,9 @@ class AppStoragePlatformService {
     }
   }
 
-  static Future<bool> save(String stateJson) async {
+  static Future<void> save(String stateJson) async {
     try {
       await _preferences.setString(_stateKey, stateJson);
-      return true;
-    } catch (_) {
-      return false;
-    }
+    } catch (_) {}
   }
 }

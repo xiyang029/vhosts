@@ -32,7 +32,10 @@ void main() {
       'updatedAt': '2026-01-01T00:00:00.000',
     });
     expect(exact.matchType, HostRuleMatchType.exact);
-    expect(exact.toJson()['matchType'], 'exact');
+    final json = exact.toJson();
+    expect(json['matchType'], 'exact');
+    expect(json.containsKey('createdAt'), isFalse);
+    expect(json.containsKey('updatedAt'), isFalse);
 
     final suffix = HostRule.fromJson(<String, dynamic>{
       'id': 'hr_2',
@@ -41,26 +44,24 @@ void main() {
       'targetIp': '1.2.3.4',
       'enabled': true,
       'note': '',
-      'createdAt': '2026-01-01T00:00:00.000',
-      'updatedAt': '2026-01-01T00:00:00.000',
     });
     expect(suffix.matchType, HostRuleMatchType.suffix);
     expect(suffix.toJson()['matchType'], 'suffix');
   });
 
-  test('HostRule migrates legacy *.domain rules to suffix', () {
-    final rule = HostRule.fromJson(<String, dynamic>{
+  test('HostRule rejects removed formats', () {
+    final rule = <String, dynamic>{
       'id': 'hr_1',
       'domain': '*.example.com',
       'targetIp': '1.2.3.4',
       'enabled': true,
       'note': '',
-      'createdAt': '2026-01-01T00:00:00.000',
-      'updatedAt': '2026-01-01T00:00:00.000',
-    });
-
-    expect(rule.domain, 'example.com');
-    expect(rule.matchType, HostRuleMatchType.suffix);
+    };
+    rule['matchType'] = 'suffix';
+    expect(() => HostRule.fromJson(rule), throwsFormatException);
+    rule['domain'] = 'example.com';
+    rule.remove('matchType');
+    expect(() => HostRule.fromJson(rule), throwsFormatException);
   });
 
   test(
@@ -84,6 +85,9 @@ void main() {
       expect(enabled.secondaryServer, profile.secondaryServer);
       expect(enabled.timeoutMs, profile.timeoutMs);
       expect(enabled.retryCount, profile.retryCount);
+      final json = enabled.toJson();
+      expect(json.containsKey('enabled'), isFalse);
+      expect(DnsProfile.fromJson({...json, 'enabled': true}).enabled, isFalse);
     },
   );
 }

@@ -25,11 +25,11 @@ class DnsProfile {
       secondaryServer: json['secondaryServer'] as String,
       timeoutMs: (json['timeoutMs'] as num).toInt(),
       retryCount: (json['retryCount'] as num).toInt(),
-      enabled: json['enabled'] as bool,
+      enabled: false,
     );
   }
 
-  DnsProfile copyWith({bool? enabled}) {
+  DnsProfile copyWith({required bool enabled}) {
     return DnsProfile(
       id: id,
       name: name,
@@ -37,7 +37,7 @@ class DnsProfile {
       secondaryServer: secondaryServer,
       timeoutMs: timeoutMs,
       retryCount: retryCount,
-      enabled: enabled ?? this.enabled,
+      enabled: enabled,
     );
   }
 
@@ -49,7 +49,6 @@ class DnsProfile {
       'secondaryServer': secondaryServer,
       'timeoutMs': timeoutMs,
       'retryCount': retryCount,
-      'enabled': enabled,
     };
   }
 }

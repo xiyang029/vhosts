@@ -445,17 +445,14 @@ class _RuleEditorSheetState extends State<_RuleEditorSheet> {
       return;
     }
 
-    final now = DateTime.now();
     Navigator.of(context).pop(
       HostRule(
-        id: widget.existing?.id ?? 'hr_${now.millisecondsSinceEpoch}',
+        id: widget.existing?.id ?? 'hr_${DateTime.now().millisecondsSinceEpoch}',
         domain: domain,
         matchType: _matchType,
         targetIp: ip,
         enabled: _enabled,
         note: note,
-        createdAt: widget.existing?.createdAt ?? now,
-        updatedAt: now,
       ),
     );
   }

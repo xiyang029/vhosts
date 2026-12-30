@@ -74,7 +74,7 @@ class AppState extends ChangeNotifier {
   bool _vpnAuthorized = false;
   List<HostRule> _hostRules;
   List<DnsProfile> _dnsProfiles;
-  StreamSubscription<String>? _vpnStateSubscription;
+  late final StreamSubscription<String> _vpnStateSubscription;
   bool _disposed = false;
   bool _pendingRestart = false;
 
@@ -127,9 +127,16 @@ class AppState extends ChangeNotifier {
 
       final hostRulesJson = decoded['hostRules'] as List<dynamic>;
       final dnsProfilesJson = decoded['dnsProfiles'] as List<dynamic>;
-      _hostRules = hostRulesJson
-          .map((item) => HostRule.fromJson(item as Map))
-          .toList(growable: false);
+      _hostRules = [];
+      for (final item in hostRulesJson.whereType<Map>()) {
+        try {
+          _hostRules.add(HostRule.fromJson(item));
+        } on FormatException {
+          continue;
+        } on TypeError {
+          continue;
+        }
+      }
       final storedProfiles = dnsProfilesJson
           .map((item) => DnsProfile.fromJson(item as Map))
           .where((profile) => !isProtectedDnsProfile(profile.id))
@@ -199,9 +206,7 @@ class AppState extends ChangeNotifier {
       (item) => item.id == rule.id,
       rule,
     );
-    unawaited(_persist());
-    notifyListeners();
-    _applyRuntimeConfigIfRunning();
+    _hostsChanged();
   }
 
   void deleteHostRule(String id) {
@@ -211,9 +216,7 @@ class AppState extends ChangeNotifier {
     _hostRules = _hostRules
         .where((rule) => rule.id != id)
         .toList(growable: false);
-    unawaited(_persist());
-    notifyListeners();
-    _applyRuntimeConfigIfRunning();
+    _hostsChanged();
   }
 
   void setHostRuleEnabled(String id, bool enabled) {
@@ -222,10 +225,11 @@ class AppState extends ChangeNotifier {
       return;
     }
 
-    _hostRules[index] = _hostRules[index].copyWith(
-      enabled: enabled,
-      updatedAt: DateTime.now(),
-    );
+    _hostRules[index] = _hostRules[index].copyWith(enabled: enabled);
+    _hostsChanged();
+  }
+
+  void _hostsChanged() {
     unawaited(_persist());
     notifyListeners();
     _applyRuntimeConfigIfRunning();
@@ -244,11 +248,7 @@ class AppState extends ChangeNotifier {
     _normalizeActiveDnsProfiles(
       selectedId: profile.enabled ? profile.id : null,
     );
-    unawaited(_persist());
-    notifyListeners();
-    if (!_sameDnsRuntimeConfig(previousActive, activeDnsProfile)) {
-      _applyRuntimeConfigIfRunning();
-    }
+    _dnsProfilesChanged(previousActive);
   }
 
   void setActiveDnsProfile(String id) {
@@ -257,11 +257,7 @@ class AppState extends ChangeNotifier {
       return;
     }
 
-    unawaited(_persist());
-    notifyListeners();
-    if (!_sameDnsRuntimeConfig(previousActive, activeDnsProfile)) {
-      _applyRuntimeConfigIfRunning();
-    }
+    _dnsProfilesChanged(previousActive);
   }
 
   void deleteDnsProfile(String id) {
@@ -273,6 +269,10 @@ class AppState extends ChangeNotifier {
         .where((profile) => profile.id != id)
         .toList(growable: false);
     _normalizeActiveDnsProfiles();
+    _dnsProfilesChanged(previousActive);
+  }
+
+  void _dnsProfilesChanged(DnsProfile previousActive) {
     unawaited(_persist());
     notifyListeners();
     if (!_sameDnsRuntimeConfig(previousActive, activeDnsProfile)) {
@@ -376,7 +376,7 @@ class AppState extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    unawaited(_vpnStateSubscription?.cancel());
+    unawaited(_vpnStateSubscription.cancel());
     super.dispose();
   }
 }

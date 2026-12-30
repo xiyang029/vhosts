@@ -144,10 +144,6 @@ class AppUpdateService {
   }
 
   Future<_AppReleaseInfo> _fetchLatestRelease() async {
-    if (!Platform.isAndroid) {
-      throw UnsupportedError('Android only');
-    }
-
     final response = await _get(_latestReleaseUri);
     final Map<String, dynamic> data =
         json.decode(await utf8.decodeStream(response)) as Map<String, dynamic>;

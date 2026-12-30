@@ -40,47 +40,30 @@ class DnsVpnPlatformService {
     return _events.receiveBroadcastStream().map((event) => event.toString());
   }
 
-  static Future<bool> requestPermission() async {
-    if (!_supportedPlatform) {
-      return false;
-    }
-    try {
-      return await _channel.invokeMethod<bool>('requestVpnPermission') ?? false;
-    } on PlatformException {
-      return false;
-    } on MissingPluginException {
-      return false;
-    }
-  }
+  static Future<bool> requestPermission() =>
+      _invokeVpnCommand('requestVpnPermission');
 
   static Future<bool> start({
     required DnsProfile profile,
     required Iterable<HostRule> hostRules,
-  }) async {
-    if (!_supportedPlatform) {
-      return false;
-    }
-    try {
-      return await _channel.invokeMethod<bool>('startVpn', <String, Object?>{
-            'profileJson': jsonEncode(profile.toJson()),
-            'hostRulesJson': jsonEncode(
-              hostRules.map((rule) => rule.toJson()).toList(growable: false),
-            ),
-          }) ??
-          false;
-    } on PlatformException {
-      return false;
-    } on MissingPluginException {
-      return false;
-    }
-  }
+  }) => _invokeVpnCommand('startVpn', <String, Object?>{
+    'profileJson': jsonEncode(profile.toJson()),
+    'hostRulesJson': jsonEncode(
+      hostRules.map((rule) => rule.toJson()).toList(growable: false),
+    ),
+  });
 
-  static Future<bool> stop() async {
+  static Future<bool> stop() => _invokeVpnCommand('stopVpn');
+
+  static Future<bool> _invokeVpnCommand(
+    String method, [
+    Map<String, Object?>? arguments,
+  ]) async {
     if (!_supportedPlatform) {
       return false;
     }
     try {
-      return await _channel.invokeMethod<bool>('stopVpn') ?? false;
+      return await _channel.invokeMethod<bool>(method, arguments) ?? false;
     } on PlatformException {
       return false;
     } on MissingPluginException {

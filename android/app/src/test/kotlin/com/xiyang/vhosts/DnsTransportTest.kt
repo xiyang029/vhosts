@@ -1,9 +1,14 @@
 package com.xiyang.vhosts
 
 import java.io.ByteArrayOutputStream
+import java.net.DatagramPacket
+import java.net.DatagramSocket
 import java.net.InetAddress
+import java.net.SocketException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -59,7 +64,7 @@ class DnsTransportTest {
     @Test
     fun hostsExactOnlyMatchesExactDomain() {
         val transport = transport(
-            HostRuleConfig("example.com", "5.6.7.8", enabled = true),
+            HostRuleConfig("example.com", "5.6.7.8", enabled = true, matchType = HostMatchType.EXACT),
         )
 
         assertAnswer(
@@ -77,8 +82,8 @@ class DnsTransportTest {
     @Test
     fun hostsDualStackRulesDoNotShadowEachOther() {
         val transport = transport(
-            HostRuleConfig("example.com", "1.2.3.4", enabled = true),
-            HostRuleConfig("example.com", "2001:db8::1", enabled = true),
+            HostRuleConfig("example.com", "1.2.3.4", enabled = true, matchType = HostMatchType.EXACT),
+            HostRuleConfig("example.com", "2001:db8::1", enabled = true, matchType = HostMatchType.EXACT),
         )
 
         assertAnswer(
@@ -96,7 +101,7 @@ class DnsTransportTest {
     @Test
     fun hostsDisabledRuleIsIgnored() {
         val transport = transport(
-            HostRuleConfig("example.com", "1.2.3.4", enabled = false),
+            HostRuleConfig("example.com", "1.2.3.4", enabled = false, matchType = HostMatchType.EXACT),
             HostRuleConfig("example.com", "2001:db8::1", enabled = true, matchType = HostMatchType.SUFFIX),
         )
 
@@ -110,7 +115,7 @@ class DnsTransportTest {
     @Test
     fun responseValidationRequiresResponseBitAndMatchingId() {
         val query = DnsPacket.query("example.com", DnsPacket.TYPE_A, 0x2233)
-        val ok = DnsPacket.hostResponse(query, DnsPacket.parseQuery(query)!!, "1.2.3.4")!!
+        val ok = hostResponse(query)
         assertTrue(DnsPacket.matchesQuery(ok, query))
         assertTrue(DnsPacket.isSuccessfulResponse(ok, query))
         assertFalse(DnsPacket.matchesQuery(query, query))
@@ -122,7 +127,7 @@ class DnsTransportTest {
     @Test
     fun truncateForUdpDropsAnswersAndSetsTcBit() {
         val query = DnsPacket.query("example.com", DnsPacket.TYPE_A, 7)
-        val response = DnsPacket.hostResponse(query, DnsPacket.parseQuery(query)!!, "1.2.3.4")!!
+        val response = hostResponse(query)
 
         assertArrayEquals(response, DnsPacket.truncateForUdp(response, query, 512))
 
@@ -139,7 +144,7 @@ class DnsTransportTest {
     @Test
     fun truncateForUdpFallsBackToHeaderWhenQuestionDoesNotFit() {
         val query = DnsPacket.query("example.com", DnsPacket.TYPE_A, 8)
-        val response = DnsPacket.hostResponse(query, DnsPacket.parseQuery(query)!!, "1.2.3.4")!!
+        val response = hostResponse(query)
 
         val truncated = DnsPacket.truncateForUdp(response, query, 20)
 
@@ -163,13 +168,113 @@ class DnsTransportTest {
     }
 
     @Test
-    fun cacheTtlUsesAnswerTtlAndSkipsFailures() {
-        val query = DnsPacket.query("example.com", DnsPacket.TYPE_A, 1)
-        val response = DnsPacket.hostResponse(query, DnsPacket.parseQuery(query)!!, "1.2.3.4")!!
-        assertEquals(60, DnsPacket.cacheTtlSeconds(response))
-        assertNull(DnsPacket.cacheTtlSeconds(DnsPacket.servfail(query)))
-        assertNull(DnsPacket.cacheTtlSeconds(query))
+    fun hostsKeepsListOrderAcrossExactAndSuffixEntries() {
+        val exact = HostRuleConfig("a.example.com", "1.2.3.4", enabled = true, matchType = HostMatchType.EXACT)
+        val suffix = HostRuleConfig(" EXAMPLE.COM. ", "5.6.7.8", enabled = true, matchType = HostMatchType.SUFFIX)
+        val query = DnsPacket.query("a.example.com", DnsPacket.TYPE_A, 8)
+        assertAnswer(transport(suffix, exact), query, InetAddress.getByName("5.6.7.8").address)
+        assertAnswer(transport(exact, suffix), query, InetAddress.getByName("1.2.3.4").address)
+
+        val shorter = suffix.copy(domain = "com", targetIp = "9.10.11.12")
+        val moreSpecific = suffix.copy(domain = "a.example.com")
+        assertAnswer(transport(shorter, moreSpecific), query, InetAddress.getByName("9.10.11.12").address)
     }
+
+    @Test
+    fun cacheAgesTtlAndExpiresWithoutMixingQueryFlags() {
+        val requests = AtomicInteger()
+        val loopback = InetAddress.getByName("127.0.0.1")
+        DatagramSocket(0, loopback).use { socket ->
+            val worker = Thread {
+                try {
+                    while (!socket.isClosed) {
+                        val request = DatagramPacket(ByteArray(512), 512)
+                        socket.receive(request)
+                        requests.incrementAndGet()
+                        val response = hostResponse(request.data.copyOf(request.length))
+                        socket.send(DatagramPacket(response, response.size, request.socketAddress))
+                    }
+                } catch (error: SocketException) {
+                    if (!socket.isClosed) throw error
+                }
+            }
+            worker.isDaemon = true
+            worker.start()
+
+            var clock = 0L
+            val transport = DnsTransport(
+                profile = DnsProfileConfig("127.0.0.1:" + socket.localPort, "", 1500, 1),
+                networkProvider = { null },
+                nanoTime = { clock },
+            )
+            val first = DnsPacket.query("example.com", DnsPacket.TYPE_A, 1)
+            assertEquals(60, ttl(transport.resolve(first)))
+            clock = TimeUnit.SECONDS.toNanos(5)
+            val next = DnsPacket.query("example.com", DnsPacket.TYPE_A, 2)
+            val hit = transport.resolve(next)
+            assertEquals(55, ttl(hit))
+            assertEquals(2, u16(hit, 0))
+            assertEquals(1, requests.get())
+
+            val checkingDisabled = next.copyOf().apply { this[3] = 0x10 }
+            assertEquals(60, ttl(transport.resolve(checkingDisabled)))
+            assertEquals(60, ttl(transport.resolve(withEdnsSize(next, 1232))))
+            assertEquals(3, requests.get())
+
+            clock = TimeUnit.SECONDS.toNanos(60)
+            assertEquals(60, ttl(transport.resolve(next)))
+            assertEquals(4, requests.get())
+        }
+    }
+
+    @Test
+    fun cacheRejectsTruncatedMismatchedAndFailureResponses() {
+        val query = DnsPacket.query("example.com", DnsPacket.TYPE_A, 1)
+        val parsed = DnsPacket.parseQuery(query)!!
+        val response = hostResponse(query)
+        assertEquals(60L, DnsPacket.cachePolicy(response, parsed)?.lifetimeSeconds)
+        assertNull(DnsPacket.cachePolicy(DnsPacket.servfail(query), parsed))
+        assertNull(DnsPacket.cachePolicy(query, parsed))
+        assertNull(DnsPacket.cachePolicy(response.copyOf(response.size - 1), parsed))
+        assertNull(DnsPacket.cachePolicy(response, parsed.copy(name = "other.example")))
+        response[2] = (response[2].toInt() or 2).toByte()
+        assertNull(DnsPacket.cachePolicy(response, parsed))
+    }
+
+    @Test
+    fun negativeCacheUsesSoaMinimumAndAgesItsTtl() {
+        val query = DnsPacket.query("example.com", DnsPacket.TYPE_A, 1)
+        val parsed = DnsPacket.parseQuery(query)!!
+        val response = query.copyOf().apply { putU16(this, 2, 0x8183) }
+        assertNull(DnsPacket.cachePolicy(response, parsed))
+        putU16(response, 8, 1)
+        val soa = ByteBuffer.allocate(36)
+            .putShort(0xc00c.toShort())
+            .putShort(6)
+            .putShort(1)
+            .putInt(180)
+            .putShort(24)
+            .putShort(0xc00c.toShort())
+            .putShort(0xc00c.toShort())
+            .putInt(1)
+            .putInt(30)
+            .putInt(30)
+            .putInt(30)
+            .putInt(45)
+            .array()
+        val complete = response + soa
+        val policy = DnsPacket.cachePolicy(complete, parsed)!!
+        assertEquals(45L, policy.lifetimeSeconds)
+        assertEquals(40, ttl(policy.replay(complete, query, ageSeconds = 5)))
+    }
+
+    private fun hostResponse(query: ByteArray): ByteArray =
+        DnsPacket.hostResponse(query, DnsPacket.parseQuery(query)!!, InetAddress.getByName("1.2.3.4"))
+
+    private fun ttl(response: ByteArray): Int =
+        ByteBuffer.wrap(response).getInt(DnsPacket.parseQuery(
+            response.copyOf().apply { this[2] = 0 },
+        )!!.questionEnd + 6)
 
     @Test
     fun ipv6ParserSkipsExtensionHeadersUsingFirstByteNextHeader() {
@@ -181,8 +286,10 @@ class DnsTransportTest {
         assertNotNull(request)
         assertTrue(request!!.isIpv6)
         assertEquals(5555, request.sourcePort)
-        assertEquals(53, request.destinationPort)
         assertArrayEquals(query, request.query)
+
+        putU16(packet, 40 + 16 + 2, 54)
+        assertNull(IpPacketParser.parseDnsRequest(packet, packet.size))
     }
 
     @Test
@@ -212,15 +319,18 @@ class DnsTransportTest {
         assertNotNull(request)
         assertFalse(request!!.isIpv6)
         assertEquals(5555, request.sourcePort)
-        assertEquals(53, request.destinationPort)
         assertArrayEquals(InetAddress.getByName("10.0.0.1").address, request.destination)
         assertArrayEquals(query, request.query)
+
+        putU16(packet, 20 + 2, 54)
+        assertNull(IpPacketParser.parseDnsRequest(packet, packet.size))
     }
 
     private fun transport(vararg rules: HostRuleConfig): DnsTransport {
         return DnsTransport(
             profile = DnsProfileConfig("127.0.0.1:1", "", timeoutMs = 300, retryCount = 1),
             hostRules = rules.toList(),
+            networkProvider = { null },
         )
     }
 

@@ -1,18 +1,10 @@
 enum HostRuleMatchType {
-  exact('exact', '精准'),
-  suffix('suffix', '后缀');
+  exact('精准'),
+  suffix('后缀');
 
-  const HostRuleMatchType(this.value, this.label);
+  const HostRuleMatchType(this.label);
 
-  final String value;
   final String label;
-
-  static HostRuleMatchType fromValue(String? value) {
-    return HostRuleMatchType.values.firstWhere(
-      (type) => type.value == value,
-      orElse: () => HostRuleMatchType.exact,
-    );
-  }
 }
 
 class HostRule {
@@ -23,8 +15,6 @@ class HostRule {
     required this.targetIp,
     required this.enabled,
     required this.note,
-    required this.createdAt,
-    required this.updatedAt,
   });
 
   final String id;
@@ -33,37 +23,35 @@ class HostRule {
   final String targetIp;
   final bool enabled;
   final String note;
-  final DateTime createdAt;
-  final DateTime updatedAt;
 
   factory HostRule.fromJson(Map<dynamic, dynamic> json) {
-    final rawDomain = json['domain'] as String;
-    final legacyWildcard = rawDomain.startsWith('*.');
+    final domain = json['domain'] as String;
+    if (domain.contains('*')) {
+      throw const FormatException('Hosts domains cannot contain wildcards');
+    }
+    final matchType = switch (json['matchType']) {
+      'exact' => HostRuleMatchType.exact,
+      'suffix' => HostRuleMatchType.suffix,
+      _ => throw const FormatException('Invalid hosts match type'),
+    };
     return HostRule(
       id: json['id'] as String,
-      domain: legacyWildcard ? rawDomain.substring(2) : rawDomain,
-      matchType: HostRuleMatchType.fromValue(
-        json['matchType'] as String? ??
-            (legacyWildcard ? HostRuleMatchType.suffix.value : null),
-      ),
+      domain: domain,
+      matchType: matchType,
       targetIp: json['targetIp'] as String,
       enabled: json['enabled'] as bool,
       note: json['note'] as String,
-      createdAt: DateTime.parse(json['createdAt'] as String),
-      updatedAt: DateTime.parse(json['updatedAt'] as String),
     );
   }
 
-  HostRule copyWith({bool? enabled, DateTime? updatedAt}) {
+  HostRule copyWith({required bool enabled}) {
     return HostRule(
       id: id,
       domain: domain,
       matchType: matchType,
       targetIp: targetIp,
-      enabled: enabled ?? this.enabled,
+      enabled: enabled,
       note: note,
-      createdAt: createdAt,
-      updatedAt: updatedAt ?? this.updatedAt,
     );
   }
 
@@ -71,12 +59,10 @@ class HostRule {
     return <String, dynamic>{
       'id': id,
       'domain': domain,
-      'matchType': matchType.value,
+      'matchType': matchType.name,
       'targetIp': targetIp,
       'enabled': enabled,
       'note': note,
-      'createdAt': createdAt.toIso8601String(),
-      'updatedAt': updatedAt.toIso8601String(),
     };
   }
 }

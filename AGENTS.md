@@ -36,7 +36,7 @@ flutter build apk --debug
 ## hosts 规则
 
 - 每条规则用 `matchType` 表示匹配方式：`exact`（精准）只匹配填写的完整域名；`suffix`（后缀）匹配该域名和所有子域名，例如 `example.com` 匹配 `example.com`、`a.example.com`。
-- 域名统一填写 `example.com`，不使用 `*.` 前缀；读取旧数据里的 `*.example.com` 时会迁移为 `suffix` + `example.com`。
+- 域名统一填写 `example.com`。加载时会跳过使用通配符或缺少有效 `matchType` 的规则。
 - 目标地址必须是数字 IPv4 或 IPv6；A 查询只接受 IPv4 目标，AAAA 查询只接受 IPv6 目标，不匹配时继续访问上游。
 - 按列表顺序使用第一条命中的启用规则。
 
